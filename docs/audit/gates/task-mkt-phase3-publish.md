@@ -91,3 +91,21 @@ One entry per pre-push gate run. Written by scripts/pre_push.sh.
 | secrets | PASS | regex fallback (gitleaks not installed) |
 | pip-audit | PASS |  |
 | prompt-log | PASS | docs/audit/prompts/task-mkt-phase3-publish.md |
+
+## 2026-11-29T13:45Z · 7bea967 · PASS
+
+- base: task/mkt-phase2-identify (442305a)
+- runner: ndethi
+
+| check | result | detail |
+|---|---|---|
+| branch | PASS | task/mkt-phase3-publish |
+| clean-tree | PASS |  |
+| commits | PASS | 9 commits |
+| hygiene | PASS |  |
+| ruff | PASS | 28 files |
+| pytest | PASS |  |
+| bandit | PASS | medium+ severity |
+| secrets | PASS | regex fallback (gitleaks not installed) |
+| pip-audit | PASS |  |
+| prompt-log | PASS | docs/audit/prompts/task-mkt-phase3-publish.md |
