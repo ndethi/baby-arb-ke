@@ -4,7 +4,7 @@ Operations come from a closed list (ENGINE_SPEC Phase 1):
     set_field(field, value)      swap_photo(slot, photo_n)   reorder_photos([...])
     resize(element, up|down)     move(element, position)     toggle(element, on|off)
     set_template(name)           rewrite_caption(platform, instruction)
-    crop(photo_n, focus)
+    crop(photo_n, focus)         set_season(name | "off")
 
 Parsing is deterministic first: each clause of the admin's text is matched
 by rules. Only when a clause is not understood does the whole text go to the
@@ -25,6 +25,7 @@ from pydantic import BaseModel, ValidationError
 
 from baby_arb.marketing.intake import parse_price
 from baby_arb.marketing.llm import LLMResult, complete
+from baby_arb.marketing.render import seasons
 from baby_arb.marketing.render.layout import (
     ELEMENTS,
     FOCI,
@@ -39,7 +40,7 @@ from baby_arb.marketing.render.layout import (
 
 OpName = Literal[
     "set_field", "swap_photo", "reorder_photos", "resize", "move", "toggle",
-    "set_template", "rewrite_caption", "crop",
+    "set_template", "rewrite_caption", "crop", "set_season",
 ]
 FIELDS = ("price", "grade", "age_range", "condition_note", "title", "ref_new_price",
           "buy_price")
@@ -136,6 +137,18 @@ def _rule_clause(clause: str, raw_lower: str) -> list[EditOp] | None:
     if m:
         return [EditOp(op="crop", target=m.group(1), value=_FOCUS_WORDS[m.group(2)])]
 
+    # Seasonal look: "christmas look", "season easter", "#xmas", "no season".
+    if re.search(r"^(?:no|remove|drop|turn off|clear)\s+(?:the\s+)?(?:season(?:al)?|holiday|theme)"
+                 r"(?:\s+(?:look|theme|graphics?))?$|^(?:plain|normal|regular) look$|"
+                 r"^season(?:al)?\s*(?:look\s*)?(?::|=)?\s*(?:off|none)$", c):
+        return [EditOp(op="set_season", value="off")]
+    m = re.match(r"^(?:use\s+(?:the\s+)?|make it\s+(?:a\s+)?|go\s+)?(?:season(?:al)?\s*(?::|=)?\s*)?"
+                 r"#?(.+?)(?:\s+(?:look|theme|season|graphics?|edition|style|offers?|special))?$", c)
+    if m and (name := seasons.find(m.group(1))) and (
+            re.search(r"\b(?:look|theme|season(?:al)?|graphics?|edition|offers?)\b|#", c)
+            or len(c.split()) <= 2):
+        return [EditOp(op="set_season", value=name)]
+
     # Template.
     m = re.search(r"\b(classic|bold|studio)\b(?: template| look| style)?", c)
     if m and re.search(r"\btemplate|style|look|use\b|switch", c):
@@ -227,7 +240,7 @@ def parse_rules(text: str) -> list[EditOp] | None:
 
 # --------------------------------------------------------------------------- model
 
-PARSE_PROMPT = """You turn a shop admin's edit request for a listing graphic and caption
+PARSE_PROMPT = ("""You turn a shop admin's edit request for a listing graphic and caption
 into operations. Allowed operations only (JSON list):
 {"op":"set_field","target":<price|grade|age_range|condition_note|title|ref_new_price|buy_price>,"value":...}
 {"op":"swap_photo","target":"<slot number, 1 = hero>","value":<photo number>}
@@ -238,8 +251,11 @@ into operations. Allowed operations only (JSON list):
 {"op":"set_template","value":"classic"|"bold"|"studio"}
 {"op":"rewrite_caption","target":"ig"|"tiktok"|"all","value":"<instruction>"}
 {"op":"crop","target":"<photo number>","value":<center|top|bottom|left|right>}
+{"op":"set_season","value":<SEASONS|"off">}
 Return JSON only: {"ops": [...]} or, if the request cannot be expressed with these,
-{"question": "<one short clarifying question>"}. Never invent prices."""
+{"question": "<one short clarifying question>"}. Never invent prices.
+A season never changes the price: "christmas offer" is set_season, not a discount."""
+                ).replace("SEASONS", "|".join(seasons.SEASONS))
 
 
 Completer = Callable[..., LLMResult]
@@ -344,6 +360,12 @@ def validate_op(op: EditOp, raw_text: str, state: dict[str, Any]) -> list[str]:
     elif op.op == "rewrite_caption":
         if op.target not in CAPTION_TARGETS or not isinstance(op.value, str) or not op.value:
             return ["caption change needs a platform and an instruction"]
+    elif op.op == "set_season":
+        if op.value != "off" and op.value not in seasons.THEMES:
+            return [f"unknown season {op.value}; have {', '.join(seasons.SEASONS)}"]
+        template = (state.get("layout") or {}).get("template", "studio")
+        if op.value != "off" and template != "studio":
+            return ["seasonal looks need the studio template: say 'use the studio template' first"]
     elif op.op == "crop":
         if not (op.target or "").isdigit() or (photos and int(op.target or 0) not in photos):
             return [f"there is no photo {op.target}"]
@@ -384,6 +406,9 @@ def describe(op: EditOp) -> str:
         return f"rewrite {where}: {v}"
     if op.op == "crop":
         return f"crop photo {t} to the {v}"
+    if op.op == "set_season":
+        return "remove the seasonal look" if v == "off" else (
+            f"use the {seasons.THEMES[str(v)].label} look")
     return op.op  # pragma: no cover
 
 
@@ -464,6 +489,10 @@ def apply_layout_and_fields(
             before_t = lay.template
             lay.template = op.value
             out.changes.append(Change(op, before_t, str(op.value)))
+        elif op.op == "set_season":
+            before_s = lay.season
+            lay.season = None if op.value == "off" else str(op.value)
+            out.changes.append(Change(op, before_s, lay.season))
         elif op.op == "crop":
             n = int(op.target or 0)
             before_f = lay.crops.get(n, "center")

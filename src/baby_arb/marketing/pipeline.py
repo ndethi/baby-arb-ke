@@ -35,6 +35,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 from sqlmodel import Session, col, select
 
@@ -61,6 +62,7 @@ from baby_arb.marketing.intake import (
 from baby_arb.marketing.llm import complete
 from baby_arb.marketing.lookup import LookupResult
 from baby_arb.marketing.recall import RecallCheck
+from baby_arb.marketing.render import seasons
 from baby_arb.marketing.render.layout import TEMPLATE_VERSION, Layout, dump_layout, load_layout
 from baby_arb.marketing.render.static import ListingView, RenderResult, render_listing
 from baby_arb.marketing.states import move_listing, move_schedule
@@ -193,6 +195,9 @@ def active_schedule(session: Session, code: str) -> ScheduleRow | None:
     ).first()
 
 
+NAIROBI = ZoneInfo("Africa/Nairobi")
+
+
 def _content_kind(listing: Listing) -> str | None:
     return listing.category if listing.kind == "content" else None
 
@@ -224,6 +229,7 @@ def _caption_input(listing: Listing) -> cap.CaptionInput:
         content_kind=_content_kind(listing),
         facts=caption_facts(listing),
         separately=separately(listing),
+        season=load_layout(listing.layout, []).season if listing.kind != "content" else None,
     )
 
 
@@ -325,6 +331,25 @@ def strip_test_tag(line: str | None) -> tuple[str | None, bool]:
     return " ".join(re.sub(r"(?<!\w)#test\b", " ", line, flags=re.IGNORECASE).split()), True
 
 
+def strip_season_tag(line: str | None) -> tuple[str | None, str | None]:
+    """Remove a season tag (`#xmas`, `#easter`, `#blackfriday`...) from a caption line.
+
+    Returns the line without it and the season name (the last tag wins).
+    `#seller` and `#test` are not seasons and stay.
+    """
+    if not line:
+        return line, None
+    season: str | None = None
+    kept: list[str] = []
+    for token in line.split():
+        name = seasons.find(token) if token.startswith("#") else None
+        if name is None:
+            kept.append(token)
+        else:
+            season = name
+    return (" ".join(kept) if season else line), season
+
+
 def intake(
     ctx: Context, photos: list[bytes], line: str | None, content_kind: str | None = None
 ) -> Step:
@@ -345,6 +370,7 @@ def intake(
     if len(photos) > MAX_PHOTOS:
         raise FlowError(f"Max {MAX_PHOTOS} photos per listing; got {len(photos)}.")
     line, is_test = strip_test_tag(line)
+    line, season = strip_season_tag(line)
     if content_kind is not None:
         code = next_code(ctx.session, "C")
         listing = Listing(code=code, kind="content", status="INTAKE", category=content_kind,
@@ -369,7 +395,8 @@ def intake(
             from baby_arb.marketing.sellers import create_seller  # sellers imports pipeline
 
             listing.seller_id = create_seller(ctx.session, parsed.seller_name).id
-    listing.layout = dump_layout(Layout(photo_order=list(range(1, len(photos) + 1))))
+    listing.layout = dump_layout(Layout(photo_order=list(range(1, len(photos) + 1)),
+                                        season=season))
     listing.is_test = is_test
     if content_kind is None and parsed.price_list:
         _set_details(listing, price_list=[list(p) for p in parsed.price_list])
@@ -716,6 +743,21 @@ def _info_lines(listing: Listing) -> list[str]:
     return lines
 
 
+def _season_lines(ctx: Context, listing: Listing) -> list[str]:
+    """The listing's seasonal look, or the looks in season today (a hint only)."""
+    if listing.kind == "content":
+        return []
+    layout = load_layout(listing.layout, [])
+    if layout.season in seasons.THEMES:
+        theme = seasons.THEMES[layout.season]
+        return [f"{theme.emoji} {theme.label} look is on. Reply 'no season' to remove it."]
+    if layout.template != "studio":
+        return []
+    today = ctx.now.astimezone(NAIROBI).date()
+    return [f"{seasons.THEMES[n].emoji} In season: reply '{seasons.THEMES[n].label.lower()} look' "
+            f"for the {seasons.THEMES[n].label} graphics." for n in seasons.suggest(today)]
+
+
 def _host(url: str) -> str:
     return (urlparse(url).hostname or url).removeprefix("www.")
 
@@ -838,7 +880,7 @@ def _preview(ctx: Context, listing: Listing, assets: list[Path], slot_line: str,
         echo=echo,
         needs_check=bool(pending),
         is_test=listing.is_test,
-        info=_info_lines(listing),
+        info=_info_lines(listing) + _season_lines(ctx, listing),
         price_ref=(ref["amount"] if (ref := _price_ref(listing))
                    and ref.get("amount") != listing.ref_new_price else None),
     )
@@ -892,7 +934,7 @@ def edit(ctx: Context, code: str, text: str) -> Step:
     listing.layout = dump_layout(applied.layout)
     listing.caption_ig, listing.caption_tiktok = applied.caption_ig, applied.caption_tiktok
     problems = list(applied.problems)
-    if applied.fields_changed:
+    if applied.fields_changed or any(c.op.op == "set_season" for c in applied.changes):
         drafted = cap.draft_captions(_caption_input(listing), ctx.completer)
         listing.caption_ig, listing.caption_tiktok = drafted.ig, drafted.tiktok
     for op in plan.ops:
