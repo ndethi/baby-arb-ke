@@ -37,3 +37,39 @@ One entry per pre-push gate run. Written by scripts/pre_push.sh.
 | secrets | PASS | regex fallback (gitleaks not installed) |
 | pip-audit | PASS |  |
 | prompt-log | PASS | docs/audit/prompts/task-mkt-phase3-publish.md |
+
+## 2026-11-29T12:29Z · b0aff6f · FAIL
+
+- base: task/mkt-phase2-identify (442305a)
+- runner: ndethi
+
+| check | result | detail |
+|---|---|---|
+| branch | PASS | task/mkt-phase3-publish |
+| clean-tree | FAIL | 11 uncommitted/untracked paths |
+| commits | FAIL | see messages above |
+| hygiene | PASS |  |
+| ruff | PASS | 17 files |
+| pytest | PASS |  |
+| bandit | PASS | medium+ severity |
+| secrets | PASS | regex fallback (gitleaks not installed) |
+| pip-audit | PASS |  |
+| prompt-log | PASS | docs/audit/prompts/task-mkt-phase3-publish.md |
+
+## 2026-11-29T12:30Z · 94e3280 · PASS
+
+- base: task/mkt-phase2-identify (442305a)
+- runner: ndethi
+
+| check | result | detail |
+|---|---|---|
+| branch | PASS | task/mkt-phase3-publish |
+| clean-tree | PASS |  |
+| commits | PASS | 5 commits |
+| hygiene | PASS |  |
+| ruff | PASS | 17 files |
+| pytest | PASS |  |
+| bandit | PASS | medium+ severity |
+| secrets | PASS | regex fallback (gitleaks not installed) |
+| pip-audit | PASS |  |
+| prompt-log | PASS | docs/audit/prompts/task-mkt-phase3-publish.md |
