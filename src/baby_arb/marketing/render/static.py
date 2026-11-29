@@ -266,6 +266,11 @@ def layer_paths(frame: Path) -> tuple[Path, Path, Path]:
     return base, chrome, text
 
 
+def clean_chrome_path(frame: Path) -> Path:
+    """The TikTok upload's chrome layer: the code without the logo (TikTok API rules)."""
+    return frame.with_name(f"{frame.stem}_chrome_clean.png")
+
+
 def end_card_path(frame_dir: Path) -> Path:
     """The video's end card, next to the TikTok frames."""
     return frame_dir / "end.png"
@@ -351,6 +356,8 @@ def render_listing(
                 for layer, path in zip(LAYERS, layer_paths(out), strict=True):
                     _shoot(page, template.render(**{**ctx, "layer": layer}),
                            work / f"{name}_{layer}.html", path, size, layer != "base")
+                _shoot(page, template.render(**{**ctx, "layer": "chrome clean"}),
+                       work / f"{name}_chrome_clean.html", clean_chrome_path(out), size, True)
         if layout.template == "studio":
             ctx = build_context(view, layout, TIKTOK, photos[order[0]],
                                 layout.crops.get(order[0], "center"), True)

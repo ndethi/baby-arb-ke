@@ -24,13 +24,20 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
+from zoneinfo import ZoneInfo
 
+import structlog
 from sqlmodel import Session, col, select
 
 from baby_arb.marketing.calendar import CalendarConfig, format_week, week_view
 from baby_arb.marketing.states import move_listing, move_schedule
+from baby_arb.marketing.tiktok import DAILY_DRAFTS, TIKTOK_VIDEO, TikTokClient, TikTokError
 from baby_arb.posting.store import get_flag, is_paused, set_flag
-from baby_arb.posting.tables import Listing, Render, ScheduleRow, as_utc
+from baby_arb.posting.tables import Listing, Publication, Render, ScheduleRow, as_utc
+
+log = structlog.get_logger(__name__)
+DRAFT_WINDOW = timedelta(hours=24)
+NAIROBI = ZoneInfo("Africa/Nairobi")
 
 if TYPE_CHECKING:
     from baby_arb.marketing.publish import MetaClient
@@ -121,7 +128,7 @@ def _remind(session: Session, cfg: CalendarConfig, notifier: Notifier, chat: int
 
 def _publish(session: Session, cfg: CalendarConfig, notifier: Notifier, chat: int,
              row: ScheduleRow, now: datetime, meta: MetaClient, assets_dir: Path,
-             reels: bool = False) -> str:
+             reels: bool = False, tiktok: TikTokClient | None = None) -> str:
     """Publish a due slot; a failed feed post sends the files for manual posting.
 
     The Reel is extra: if it can't be made or published, the post still goes
@@ -164,18 +171,94 @@ def _publish(session: Session, cfg: CalendarConfig, notifier: Notifier, chat: in
     move_listing(session, listing, "LIVE", "system", "published")
     listing.live_at = as_utc(now)  # listings columns keep no timezone: store UTC
     session.commit()
-    manual = _assets(session, listing, skip=frozenset({"feed", "reel"}))  # feed is live
+    manual = _assets(session, listing, skip=frozenset({"feed", "reel", TIKTOK_VIDEO}))
     if manual:
         notifier.send_media_group(chat, manual, caption=f"{listing.code} · story + TikTok")
-    if reel is not None:
-        notifier.send_video(chat, reel, caption=f"{listing.code} · video for TikTok")
+    on_tiktok = "tiktok" in row.channels.split(",")
+    drafts = tiktok is not None and on_tiktok
+    if on_tiktok and not drafts:
+        video = _tiktok_video(session, listing, assets_dir) if reels else None
+        if video is not None:
+            notifier.send_video(chat, video, caption=f"{listing.code} · video for TikTok")
     if listing.caption_tiktok:
         notifier.send_message(chat, f"TikTok caption ({listing.code}):\n\n"
                               f"{listing.caption_tiktok}")
     notifier.send_message(chat, f"📣 {listing.code} is live.\n" + "\n".join(lines + notes)
-                          + "\nStory and TikTok are above to post by hand.",
+                          + ("\nThe story is above to post by hand; the TikTok draft follows."
+                             if drafts else "\nStory and TikTok are above to post by hand."),
                           reply_markup=buttons([("💰 Sold", f"a:sold:{listing.code}")]))
+    if drafts and tiktok is not None:
+        session.add(Publication(listing_code=listing.code, schedule_id=row.id,
+                                platform="tiktok", kind="draft", status="WAITING",
+                                published_at=as_utc(now)))
+        session.commit()
+        _tiktok_drafts(session, notifier, chat, now, tiktok, assets_dir, announce=True)
     return f"published {listing.code}"
+
+
+def _tiktok_video(session: Session, listing: Listing, assets_dir: Path) -> Path | None:
+    from baby_arb.marketing.pipeline import FlowError, tiktok_video_for
+    from baby_arb.marketing.render.reel import ReelError
+
+    try:
+        return tiktok_video_for(session, listing, assets_dir)
+    except (FlowError, ReelError) as exc:
+        log.warning("tiktok_video_failed", code=listing.code, error=str(exc))
+        return None
+
+
+def _tiktok_drafts(session: Session, notifier: Notifier, chat: int, now: datetime,
+                   tiktok: TikTokClient, assets_dir: Path, announce: bool = False) -> list[str]:
+    """Send waiting TikTok drafts, oldest first, while under TikTok's 24-hour cap.
+
+    A failed upload sends the video for posting by hand. With `announce`, drafts
+    still waiting get a message saying when they will go.
+    """
+    since = as_utc(now) - DRAFT_WINDOW
+    sent = list(session.exec(select(Publication).where(
+        Publication.platform == "tiktok", Publication.kind == "draft",
+        Publication.status == "LIVE", Publication.published_at > since)).all())
+    waiting = list(session.exec(select(Publication).where(
+        Publication.platform == "tiktok", Publication.kind == "draft",
+        Publication.status == "WAITING").order_by(col(Publication.id))).all())
+    done: list[str] = []
+    for pub in waiting:
+        if len(sent) >= DAILY_DRAFTS:
+            break
+        listing = session.get(Listing, pub.listing_code)
+        video = _tiktok_video(session, listing, assets_dir) if listing is not None else None
+        if listing is None or video is None:
+            pub.status, pub.error = "FAILED", "no video"
+            session.add(pub)
+            session.commit()
+            notifier.send_message(chat, f"⚠️ {pub.listing_code}: no TikTok video could be made; "
+                                  "post the photos by hand.")
+            continue
+        try:
+            pub.post_id = tiktok.upload_draft(video)
+            pub.status, pub.published_at = "LIVE", as_utc(now)
+            sent.append(pub)
+            done.append(f"tiktok draft {pub.listing_code}")
+            notifier.send_message(chat, f"📥 {pub.listing_code}: the TikTok draft is in your "
+                                  "TikTok inbox. Open TikTok's notification, add a sound, paste "
+                                  "the caption, and post.")
+        except TikTokError as exc:
+            pub.status, pub.error = "FAILED", str(exc)
+            done.append(f"tiktok draft failed {pub.listing_code}")
+            notifier.send_video(chat, video, caption=f"{pub.listing_code} · video for TikTok")
+            notifier.send_message(chat, f"⚠️ {pub.listing_code}: the TikTok draft didn't go "
+                                  f"({exc}). The video is above to post by hand.")
+        session.add(pub)
+        session.commit()
+    if announce:
+        still = [p for p in waiting if p.status == "WAITING"]
+        if still:
+            oldest = min(as_utc(p.published_at) for p in sent)
+            at = (oldest + DRAFT_WINDOW).astimezone(NAIROBI).strftime("%a %H:%M")
+            codes = ", ".join(p.listing_code for p in still)
+            notifier.send_message(chat, f"⏳ TikTok takes {DAILY_DRAFTS} drafts a day. "
+                                  f"{codes} will go to your TikTok inbox from about {at}.")
+    return done
 
 
 def _miss(session: Session, notifier: Notifier, chat: int, row: ScheduleRow) -> str:
@@ -267,7 +350,8 @@ def _digests(session: Session, cfg: CalendarConfig, notifier: Notifier, chat: in
 
 def tick(session: Session, cfg: CalendarConfig, notifier: Notifier, ops_chat_id: int,
          now: datetime, meta: MetaClient | None = None,
-         assets_dir: Path = Path("assets"), reels: bool = False) -> list[str]:
+         assets_dir: Path = Path("assets"), reels: bool = False,
+         tiktok: TikTokClient | None = None) -> list[str]:
     """Run one calendar tick. Returns what happened (empty when nothing did).
 
     With `meta` (publishing switched on), due posts are published; test listings
@@ -289,7 +373,7 @@ def tick(session: Session, cfg: CalendarConfig, notifier: Notifier, ops_chat_id:
         listing = session.get(Listing, row.listing_code)
         if meta is not None and listing is not None and not listing.is_test:
             done.append(_publish(session, cfg, notifier, ops_chat_id, row, now, meta,
-                                 assets_dir, reels))
+                                 assets_dir, reels, tiktok))
         else:
             done.append(_remind(session, cfg, notifier, ops_chat_id, row, now))
     late = session.exec(
@@ -301,5 +385,7 @@ def tick(session: Session, cfg: CalendarConfig, notifier: Notifier, ops_chat_id:
     ).all()
     for row in late:
         done.append(_miss(session, notifier, ops_chat_id, row))
+    if tiktok is not None:  # drafts that waited for TikTok's daily cap
+        done += _tiktok_drafts(session, notifier, ops_chat_id, now, tiktok, assets_dir)
     done += _digests(session, cfg, notifier, ops_chat_id, now)
     return done

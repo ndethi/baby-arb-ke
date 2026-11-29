@@ -86,6 +86,8 @@
   body.chrome .card img, body.text .card img { visibility: hidden; }
   body.chrome .stack, body.chrome .cta { visibility: hidden; }
   body.text .header, body.text .scrim-top, body.text .scrim-bottom { visibility: hidden; }
+  /* TikTok's API rules: no logo on uploaded content, so its chrome keeps only the code. */
+  body.clean .brand { visibility: hidden; }
 
   /* End card of the video. */
   .end { position: absolute; left: {{ margin_x }}px; right: {{ margin_x }}px; top: {{ safe_top }}px;

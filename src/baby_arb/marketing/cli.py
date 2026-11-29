@@ -263,6 +263,42 @@ def mkt_reel(code: str) -> None:
     _show(str(_run(lambda ctx: pl.make_reel(ctx, code))))
 
 
+@mkt_app.command("tiktok-video")
+def mkt_tiktok_video(code: str) -> None:
+    """Make (or find) the clean TikTok video (no logo, no end card) for a listing."""
+    from baby_arb.marketing import pipeline as pl
+
+    _show(str(_run(lambda ctx: pl.tiktok_video_for(ctx.session, pl.get_listing(ctx.session, code),
+                                                   ctx.assets_dir))))
+
+
+@mkt_app.command("tiktok-login")
+def mkt_tiktok_login(
+    url: str = typer.Option(None, "--url", help="The address the TikTok callback page shows."),
+) -> None:
+    """Log in to TikTok: without --url prints the login link; with it, saves the token."""
+    from baby_arb.marketing.tiktok import TikTokClient, TikTokError, TokenStore
+
+    settings = get_settings()
+    if not (settings.tiktok_client_key and settings.tiktok_client_secret):
+        console.print("[red]TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET are not set in .env[/red]")
+        raise typer.Exit(code=1)
+    client = TikTokClient(settings.tiktok_client_key, settings.tiktok_client_secret,
+                          settings.tiktok_redirect_uri, TokenStore(Path(settings.tiktok_token_file)))
+    if not url:
+        console.print("Open this link, log in as @babyreshopke and allow access:\n")
+        console.print(client.start_login(), soft_wrap=True)
+        console.print("\nThen run: baby-arb mkt tiktok-login --url '<the address the page shows>'")
+        return
+    try:
+        token = client.finish_login(url)
+    except TikTokError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from None
+    console.print(f"Logged in to TikTok (scopes: {token.get('scope')}). "
+                  f"Token saved to {settings.tiktok_token_file}.")
+
+
 @mkt_app.command("render")
 def mkt_render(code: str) -> None:
     """Render the next round of a listing in preview."""
@@ -416,12 +452,14 @@ def cal_tick(
             raise typer.Exit(code=1)
         notifier = OpsSender(settings.telegram_bot_token, Access.from_settings(settings))
     from baby_arb.marketing.publish import make_meta
+    from baby_arb.marketing.tiktok import make_tiktok
 
     meta = None if dry_run else make_meta(settings)
+    tiktok = None if dry_run else make_tiktok(settings)
     with Session(get_engine(settings.database_url)) as session:
         done = tick(session, load_config(), notifier, settings.telegram_ops_chat_id, utcnow(),
                     meta=meta, assets_dir=Path(settings.marketing_assets_dir),
-                    reels=not dry_run)
+                    reels=not dry_run, tiktok=tiktok)
     for line in done:  # empty output when nothing happened (Hermes no_agent stays silent)
         console.print(line)
 

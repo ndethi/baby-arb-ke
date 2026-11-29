@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>TikTok login</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <div class="brand">babyReShop <b>KE</b></div>
+  <h1 id="title">TikTok login</h1>
+  <p id="msg" class="muted">Loading…</p>
+  <div id="box" class="box" hidden></div>
+  <p><button id="copy" hidden>Copy</button></p>
+  <footer>This page runs entirely in your browser. It sends nothing anywhere; the code stays on this screen until you copy it. <a href="privacy.html">Privacy</a></footer>
+</main>
+<script>
+  (function () {
+    var q = new URLSearchParams(window.location.search);
+    var msg = document.getElementById("msg"), box = document.getElementById("box"),
+        copy = document.getElementById("copy"), title = document.getElementById("title");
+    if (q.get("error")) {
+      title.textContent = "TikTok login didn't go through";
+      msg.textContent = (q.get("error_description") || q.get("error")) + ". Start the login again.";
+      return;
+    }
+    if (!q.get("code")) {
+      msg.textContent = "No login code here. Start the login from the babyReShop tool.";
+      return;
+    }
+    title.textContent = "Almost done";
+    msg.textContent = "Copy this address and give it to the tool: baby-arb mkt tiktok-login --url '…'. The code works once and expires in a few minutes.";
+    box.textContent = window.location.href;
+    box.hidden = false;
+    copy.hidden = false;
+    copy.onclick = function () {
+      navigator.clipboard.writeText(window.location.href).then(function () { copy.textContent = "Copied"; });
+    };
+  })();
+</script>
+</body>
+</html>

@@ -64,6 +64,7 @@ from baby_arb.marketing.recall import RecallCheck
 from baby_arb.marketing.render.layout import TEMPLATE_VERSION, Layout, dump_layout, load_layout
 from baby_arb.marketing.render.static import ListingView, RenderResult, render_listing
 from baby_arb.marketing.states import move_listing, move_schedule
+from baby_arb.marketing.tiktok import TIKTOK_VIDEO
 from baby_arb.posting.screen import screen
 from baby_arb.posting.store import next_code
 from baby_arb.posting.tables import (
@@ -1122,35 +1123,52 @@ def make_reel(ctx: Context, code: str) -> Path:
 
 def reel_for(session: Session, listing: Listing, assets_dir: Path) -> Path:
     """make_reel without a Context (the calendar tick uses it)."""
-    from baby_arb.marketing.render.reel import render_reel
-    from baby_arb.marketing.render.static import end_card_path, layer_paths
+    return _video_for(session, listing, assets_dir, clean=False)
 
+
+def tiktok_video_for(session: Session, listing: Listing, assets_dir: Path) -> Path:
+    """The TikTok upload: like the Reel, without the logo or the end card.
+
+    TikTok's content-sharing guidelines rule out logos, watermarks and promotional
+    text on content shared through its API; "DM to buy" goes in the caption.
+    """
+    return _video_for(session, listing, assets_dir, clean=True)
+
+
+def _video_for(session: Session, listing: Listing, assets_dir: Path, clean: bool) -> Path:
+    from baby_arb.marketing.render.reel import render_reel
+    from baby_arb.marketing.render.static import clean_chrome_path, end_card_path, layer_paths
+
+    asset = TIKTOK_VIDEO if clean else "reel"
     rows = session.exec(select(Render).where(
         Render.listing_code == listing.code, Render.round == listing.round)).all()
-    made = next((r for r in rows if r.asset == "reel" and Path(r.path).is_file()), None)
+    made = next((r for r in rows if r.asset == asset and Path(r.path).is_file()), None)
     if made is not None:
         return Path(made.path)
-    stills = sorted((r for r in rows if r.asset.startswith("tiktok_")),
+    stills = sorted((r for r in rows if re.fullmatch(r"tiktok_\d+", r.asset)),
                     key=lambda r: int(r.asset.split("_")[1]))
     if not stills:
-        raise FlowError(f"{listing.code} has no TikTok frames to make a Reel from.")
+        raise FlowError(f"{listing.code} has no TikTok frames to make a video from.")
     shots: list[Path | tuple[Path, Path, Path]] = []
     for r in stills:
-        layers = layer_paths(Path(r.path))
+        base, chrome, text = layer_paths(Path(r.path))
+        if clean:
+            chrome = clean_chrome_path(Path(r.path))
         # Studio frames have layers (text slides in over a zooming photo).
+        layers = (base, chrome, text)
         shots.append(layers if all(p.is_file() for p in layers) else Path(r.path))
     end = end_card_path(Path(stills[0].path).parent)
-    if end.is_file():
+    if end.is_file() and not clean:
         shots.append(end)
-    out = render_reel(shots,
-                      assets_dir / "ready" / listing.code / f"r{listing.round}" / "reel.mp4")
-    session.add(Render(listing_code=listing.code, round=listing.round, asset="reel",
+    name = "tiktok.mp4" if clean else "reel.mp4"
+    out = render_reel(shots, assets_dir / "ready" / listing.code / f"r{listing.round}" / name)
+    session.add(Render(listing_code=listing.code, round=listing.round, asset=asset,
                        path=str(out), template_version=stills[0].template_version))
     session.commit()
     return out
 
 
-NOT_IMAGES = frozenset({"reel"})  # videos never go in an image album
+NOT_IMAGES = frozenset({"reel", TIKTOK_VIDEO})  # videos never go in an image album
 
 
 # Recalls on these go by model number and date: ask for a photo of the label.

@@ -197,8 +197,10 @@ def test_tick_publishes_reel_and_sends_mp4_for_tiktok(db_engine, tmp_path, stub_
         note, meta = VideoNotifier(), ReelMeta()
         tick(s, CFG, note, OPS, THU_SLOT + timedelta(minutes=1), meta=meta,
              assets_dir=tmp_path / "a", reels=True)
-        assert stub_reel == [["tiktok_1.png"]]  # the round's TikTok frames, in order
-        assert ("video", "reel.mp4") in note.sent
+        # The Reel (for Instagram) and the clean TikTok video, from the round's frames.
+        assert stub_reel == [["tiktok_1.png"], ["tiktok_1.png"]]
+        assert ("video", "tiktok.mp4") in note.sent  # no TikTok login: sent to post by hand
+        assert ("video", "reel.mp4") not in note.sent  # the Reel is already on Instagram
         last = [t for k, t in note.sent if k == "text"][-1]
         assert "Instagram Reel: https://instagram.com/reel/rl1" in last
         assert s.get(Listing, code).status == "LIVE"

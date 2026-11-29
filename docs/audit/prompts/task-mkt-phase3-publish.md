@@ -175,3 +175,17 @@ Answers to clarifying questions: graphics = upgrade the current look in-house (o
 - TikTok research (developers.tiktok.com): inbox upload needs the video.upload scope approved; HTTPS redirect URI; 2 h access tokens, rotating 180-day refresh tokens; at most 5 pending drafts per 24 h; content-sharing guidelines say no brand logo/watermark/promotional text on content shared via the API. Not built yet: needs the developer app and an operator decision on a TikTok-clean video variant.
 
 **Outcome:** commit below; TikTok inbox integration left for the next step.
+
+## 2026-11-29 · Claude Code (claude-opus-5-5) · TikTok inbox drafts
+**Prompt** (verbatim):
+> yes clean tiktok version, extras wait a day, github pages fine
+
+**Decisions:**
+- Clean TikTok video (`tiktok.mp4`): same layered frames with a chrome layer that keeps the code but drops the logo, and no end card. TikTok's content-sharing guidelines rule out logos/promotional text on API uploads; "DM to buy" stays in the caption. Without a TikTok login the same clean video is sent to Telegram to post by hand (the Reel is already on Instagram).
+- `marketing/tiktok.py` is the only module that calls TikTok (guardrail test). Inbox upload only (scope video.upload); a test asserts the Direct Post endpoint and video.publish scope never appear.
+- Tokens: 2 h access, 180-day rotating refresh, so they live in `data/cache/tiktok_token.json` (gitignored, mode 600), not .env. Login is a CLI step with an anti-CSRF state; the redirect is a static GitHub Pages page that only displays the URL (no scripts from elsewhere, no referrer).
+- 5-a-day cap: each published listing gets a WAITING TikTok publication; every tick sends the oldest while fewer than 5 LIVE drafts in the past 24 h; the admin is told when extras will go. A failed upload sends the video for posting by hand.
+- GitHub Pages from `/docs` (repo is public; `.nojekyll` so markdown isn't built). Site: home, TikTok callback, privacy, terms (contact via Instagram DM; no personal email published). Pages source must move to main after the PR merges.
+- TIKTOK_DRAFTS_ENABLED defaults to false.
+
+**Outcome:** commit below; next: the operator creates the TikTok developer app (their clicks), keys into .env, then `mkt tiktok-login`.

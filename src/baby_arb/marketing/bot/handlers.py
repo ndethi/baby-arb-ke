@@ -38,6 +38,7 @@ from baby_arb.marketing.publish import MetaClient
 from baby_arb.marketing.recall import RecallCheck
 from baby_arb.marketing.render.static import RenderError
 from baby_arb.marketing.tick import Notifier, tick
+from baby_arb.marketing.tiktok import TikTokClient
 from baby_arb.posting.store import get_flag, set_flag
 from baby_arb.posting.tables import utcnow
 
@@ -73,6 +74,7 @@ class BotDeps:
     lookup: Callable[[str, str | None], LookupResult] | None = None
     recall: Callable[[str | None, str | None, str | None], RecallCheck] | None = None
     meta: MetaClient | None = None  # Phase 3 publishing (None: slot reminders)
+    tiktok: TikTokClient | None = None  # TikTok inbox drafts (None: send the video)
     reels: bool = False  # make the Reel MP4 after each preview and at publish time
     notifier_factory: Callable[[], Notifier] | None = None
     tick_enabled: bool = True
@@ -486,7 +488,8 @@ def _tick_once(deps: BotDeps) -> list[str]:
     cfg = deps.load_cfg()
     with Session(deps.engine) as session:
         return tick(session, cfg, deps.notifier_factory(), deps.ops_chat_id, utcnow(),
-                    meta=deps.meta, assets_dir=deps.assets_dir, reels=deps.reels)
+                    meta=deps.meta, assets_dir=deps.assets_dir, reels=deps.reels,
+                    tiktok=deps.tiktok)
 
 
 async def run_tick(deps: BotDeps) -> list[str]:
