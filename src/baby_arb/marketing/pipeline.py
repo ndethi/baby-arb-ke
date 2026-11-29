@@ -93,7 +93,7 @@ class Need:
     """The flow is waiting for the admin."""
 
     code: str
-    what: Literal["price", "title"]
+    what: Literal["price", "title", "set_extra"]
     message: str
 
 
@@ -238,7 +238,7 @@ def separately(listing: Listing) -> tuple[tuple[str, int], ...]:
 
 
 CAPTION_FACT_MAX = 60
-CAPTION_FACTS = 5
+CAPTION_FACTS = 8
 # Facts worth a sticker on the photo, in this order.
 CHIP_LABELS = ("age", "size", "folded", "weight", "batter", "feature", "material")
 
@@ -388,6 +388,17 @@ def answer(ctx: Context, code: str, what: str, text: str) -> Step:
     listing = get_listing(ctx.session, code)
     if listing.status != "INTAKE":
         raise FlowError(f"{listing.code} is past intake ({listing.status}).")
+    if what == "set_extra":
+        extra = _unlisted_brand(listing)
+        if extra is None:
+            raise FlowError(f"Nothing to answer for {what}.")
+        _set_details(listing, extra_answered=[*details_of(listing).get("extra_answered", []),
+                                              extra])
+        if text.strip().lower() not in NO_WORDS:
+            add_set_item(listing, extra, text.strip())
+        ctx.session.add(listing)
+        ctx.session.commit()
+        return advance(ctx, code)
     if what == "price":
         price = parse_price(text.split()[0]) if text.split() else None
         if price is None or price < MIN_PRICE:
@@ -450,12 +461,19 @@ def _recall_brand(listing: Listing) -> str | None:
     return None
 
 
-def set_parts(listing: Listing) -> list[dict[str, Any]]:
-    """The products of a set, as identified (empty for a single item or an admin title)."""
-    if listing.model_source == "admin":
+def identified_parts(listing: Listing) -> list[dict[str, Any]]:
+    """Every product the photos showed, unless the admin's own title replaced that reading."""
+    found = details_of(listing).get("identify") or {}
+    if listing.model_source == "admin" and listing.title != found.get("title"):
         return []  # the admin's words replaced the model's reading
-    parts: list[dict[str, Any]] = (details_of(listing).get("identify") or {}).get("parts") or []
+    parts: list[dict[str, Any]] = found.get("parts") or []
     return parts
+
+
+def set_parts(listing: Listing) -> list[dict[str, Any]]:
+    """The products of a set (empty for a single item)."""
+    parts = identified_parts(listing)
+    return parts if len(parts) > 1 else []
 
 
 RECALL_ORDER = {"recalled": 3, "possible": 2, "unknown": 1, "clear": 0}
@@ -469,8 +487,11 @@ def _recall_status(ctx: Context, listing: Listing) -> str | None:
     if ctx.recall is None:
         return None
     parts = set_parts(listing)
-    keys = ([[pt.get("brand"), pt.get("model"), pt.get("title")] for pt in parts] if parts
-            else [[_recall_brand(listing), listing.model, listing.title]])
+    label = details_of(listing).get("label") or {}
+    keys = ([[pt.get("brand"), pt.get("model_number") or pt.get("model"), pt.get("title")]
+             for pt in parts] if parts
+            else [[_recall_brand(listing), label.get("model_number") or listing.model,
+                   listing.title]])
     saved = details_of(listing).get("recall")
     if not saved or saved.get("key") != keys:
         checks = [ctx.recall(*k).to_json() for k in keys]
@@ -529,6 +550,10 @@ def advance(ctx: Context, code: str) -> Step:
                 need = _identify_once(ctx, listing)
                 if need is not None:
                     return need
+            if (extra := _unlisted_brand(listing)) is not None:
+                return Need(code, "set_extra", f"{code}: I also see {extra} on the photos. Is "
+                            "it part of this set? Reply with what it is (e.g. "
+                            f"'{extra} bottle warmer'), or 'no'.")
             _lookup_once(ctx, listing)
             verdict = _screen(ctx, listing)
             if verdict.verdict == "BLOCK":
@@ -544,6 +569,7 @@ def advance(ctx: Context, code: str) -> Step:
 
 # --------------------------------------------------------------------------- identify
 
+NO_WORDS = frozenset({"no", "n", "nope", "hapana", "skip", "none"})
 YES_WORDS = frozenset({"yes", "y", "yep", "yeah", "correct", "right", "ndio", "sawa", "ok"})
 
 
@@ -559,8 +585,12 @@ def _identify_once(ctx: Context, listing: Listing) -> Need | None:
                  "age_range": ident.age_range, "degraded": ident.degraded,
                  "reason": ident.reason,
                  "parts": [{"brand": pt.brand, "model": pt.model, "category": pt.category,
-                            "item_name": pt.item_name, "title": pt.title}
-                           for pt in ident.parts] if ident.is_set else []}
+                            "item_name": pt.item_name, "title": pt.title,
+                            "model_number": pt.model_number,
+                            "manufacture_date": pt.manufacture_date,
+                            "printed": [list(f) for f in pt.printed]}
+                           for pt in ident.parts],
+                 "unlisted_brands": ident.unlisted_brands}
         _set_details(listing, identify=found)
         if not ident.degraded:
             listing.brand, listing.model = ident.brand, ident.model
@@ -582,6 +612,45 @@ def _identify_once(ctx: Context, listing: Listing) -> Need | None:
                     "Reply 'yes', or the brand and model.")
     return Need(listing.code, "title", f"{listing.code}: what is it? Brand and model, e.g. "
                 "'Graco FastAction Fold stroller'.")
+
+
+def _unlisted_brand(listing: Listing) -> str | None:
+    """The next brand read on the photos that no product accounts for (not yet answered)."""
+    data = details_of(listing)
+    answered = {b.lower() for b in data.get("extra_answered") or []}
+    for brand in (data.get("identify") or {}).get("unlisted_brands") or []:
+        if brand.lower() not in answered:
+            return str(brand)
+    return None
+
+
+def add_set_item(listing: Listing, brand: str, text: str) -> None:
+    """The admin says the photos also show `text` (by `brand`): add it to the set."""
+    data = details_of(listing)
+    found = data.get("identify") or {}
+    parts = identified_parts(listing) or [{"brand": listing.brand, "model": listing.model,
+                                           "category": listing.category,
+                                           "item_name": listing.title, "title": listing.title}]
+    words = brand.lower().split()
+    named = text if all(w in text.lower() for w in words) else f"{brand} {text}"
+    parts.append({"brand": brand, "model": None, "category": "other", "item_name": named,
+                  "title": named, "printed": []})
+    listing.title = " & ".join(str(pt.get("title")) for pt in parts[:3] if pt.get("title"))
+    found.update(parts=parts, title=listing.title)
+    _set_details(listing, identify=found)
+
+
+def _photo_facts(listing: Listing) -> list[dict[str, Any]]:
+    """Facts printed on the item or box, as the vision model read them (source "photo")."""
+    parts = identified_parts(listing)
+    prefix = len(parts) > 1
+    out = []
+    for pt in parts:
+        name = pt.get("item_name") or pt.get("title") or ""
+        for label, value in pt.get("printed") or []:
+            out.append({"label": f"{name}: {label}" if prefix else label, "value": value,
+                        "source": "photo", "short": value if len(value) <= 24 else None})
+    return out
 
 
 def _lookup_once(ctx: Context, listing: Listing) -> None:
@@ -610,6 +679,12 @@ def _lookup_once(ctx: Context, listing: Listing) -> None:
     else:
         result = ctx.lookup(listing.title, _recall_brand(listing))
         _set_details(listing, lookup=result.to_json())
+    photo = _photo_facts(listing)
+    if photo:
+        found = details_of(listing).get("lookup") or {"facts": [], "price_ref": None, "notes": []}
+        have = {f["label"].lower() for f in photo}
+        found["facts"] = photo + [f for f in found["facts"] if f["label"].lower() not in have]
+        _set_details(listing, lookup=found)
     ctx.session.add(listing)
     ctx.session.commit()
 
@@ -625,6 +700,9 @@ def _info_lines(listing: Listing) -> list[str]:
     for note in (details_of(listing).get("lookup") or {}).get("notes") or []:
         if note.startswith("no brand"):
             lines.append(f"Online lookup skipped: {note}. Edit 'title <brand model>' to add it.")
+    if lbl := details_of(listing).get("label"):
+        made = f", made {lbl['manufacture_date']}" if lbl.get("manufacture_date") else ""
+        lines.append(f"Label: model {lbl['model_number']}{made}.")
     recall = details_of(listing).get("recall")
     if recall:
         mark = {"clear": "\N{WHITE HEAVY CHECK MARK}", "recalled": "\N{NO ENTRY}"}.get(
@@ -738,6 +816,9 @@ def _preview(ctx: Context, listing: Listing, assets: list[Path], slot_line: str,
                         + ". Approve confirms you checked it.")
     if listing.is_test:
         warnings.insert(0, "TEST drop: not a real listing.")
+    if needs_label(ctx.session, listing):
+        warnings.append(f"Send a photo of the label (model number / date), captioned 'label "
+                        f"{listing.code}', so I can check recalls for the exact model.")
     if listing.kind == "seller":
         from baby_arb.marketing.sellers import missing, needs_line
 
@@ -1060,6 +1141,83 @@ def reel_for(session: Session, listing: Listing, assets_dir: Path) -> Path:
 
 
 NOT_IMAGES = frozenset({"reel"})  # videos never go in an image album
+
+
+# Recalls on these go by model number and date: ask for a photo of the label.
+LABEL_CATEGORIES = frozenset({"stroller", "high_chair", "carrier", "bouncer_rocker_swing",
+                              "push_walker", "bassinet", "playpen", "monitor"})
+
+
+def needs_label(session: Session, listing: Listing) -> bool:
+    """A label photo would settle the recall check (risky category, electric, or 'possible')."""
+    if listing.kind == "content" or (details_of(listing).get("label") or {}).get("model_number"):
+        return False
+    parts = identified_parts(listing)
+    if parts and all(pt.get("model_number") for pt in parts):
+        return False
+    categories = {listing.category, *(pt.get("category") for pt in parts)}
+    verdict = latest_verdict(session, listing.code)
+    reasons = json.loads(verdict.reasons) if verdict else []
+    recall = (details_of(listing).get("recall") or {}).get("status")
+    return bool(categories & LABEL_CATEGORIES) or "battery_or_heating" in reasons \
+        or recall == "possible"
+
+
+def label(ctx: Context, code: str, photos: list[bytes]) -> Step:
+    """A photo of the item's label: read the model number and date, re-check recalls.
+
+    Raises:
+        FlowError: wrong status, or no model number could be read.
+    """
+    listing = get_listing(ctx.session, code)
+    if listing.status not in {"PREVIEW", "EDITING"}:
+        raise FlowError(f"{listing.code} is {listing.status}; send the label while it's in "
+                        "preview.")
+    folder = ctx.assets_dir / "raw" / listing.code
+    folder.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for data in photos[:2]:
+        path = folder / f"label_{len(list(folder.glob('label_*'))) + 1:02d}.jpg"
+        path.write_bytes(data)
+        paths.append(path)
+    ident = ctx.identifier(paths) if ctx.identifier is not None else identify(paths,
+                                                                             ctx.completer)
+    found = next((pt for pt in ident.parts if pt.model_number), None)
+    number = found.model_number if found else None
+    if ident.degraded or not number:
+        raise FlowError(f"{listing.code}: I couldn't read a model number on that photo. Send a "
+                        "closer, sharp photo of the label or sticker, captioned "
+                        f"'label {listing.code}'.")
+    brand = (found.brand if found else None) or ident.brand
+    entry = {"brand": brand, "model_number": number,
+             "manufacture_date": found.manufacture_date if found else None}
+    parts = set_parts(listing)
+    if parts:  # put it on the product with that brand (else the first without a number)
+        target = next((pt for pt in parts if brand and pt.get("brand")
+                       and _same_brand(pt["brand"], brand)), None) or next(
+            (pt for pt in parts if not pt.get("model_number")), parts[0])
+        target["model_number"] = number
+        target["manufacture_date"] = entry["manufacture_date"]
+        found_all = details_of(listing).get("identify") or {}
+        found_all["parts"] = parts
+        _set_details(listing, identify=found_all)
+    _set_details(listing, label=entry)
+    verdict = _screen(ctx, listing)
+    if verdict.verdict == "BLOCK":
+        if listing.status == "PREVIEW":
+            move_listing(ctx.session, listing, "EDITING", ctx.actor, "label photo")
+        move_listing(ctx.session, listing, "BLOCKED", "system", verdict.reasons)
+        _drop_schedule(ctx, listing.code, "blocked")
+        ctx.session.commit()
+        return Blocked(listing.code, json.loads(verdict.reasons))
+    ctx.session.add(listing)
+    ctx.session.commit()
+    return show(ctx, listing.code)
+
+
+def _same_brand(a: str, b: str) -> bool:
+    na, nb = re.sub(r"[^a-z0-9]", "", a.lower()), re.sub(r"[^a-z0-9]", "", b.lower())
+    return bool(na and nb) and (na in nb or nb in na)
 
 
 def latest_assets(session: Session, code: str) -> list[Path]:

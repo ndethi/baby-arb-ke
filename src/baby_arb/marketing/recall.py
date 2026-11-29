@@ -95,11 +95,13 @@ def check_recall(brand: str | None, model: str | None, title: str | None,
     model_words = _words(model) - brand_words
     item_words = _words(title) - brand_words
     recalled, possible = [], []
+    # A model number read off the label is exact: either a recall names it or it's clear.
+    exact = bool(model) and any(ch.isdigit() for ch in model or "")
     for recall in recalls:
         words = _recall_words(recall)
         if model_words and model_words <= words:
             recalled.append(_summary(recall))
-        elif item_words and item_words <= words:
+        elif not exact and item_words and item_words <= words:
             possible.append(_summary(recall))
     if recalled:
         first = recalled[0]

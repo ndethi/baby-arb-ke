@@ -129,3 +129,34 @@ one live test post to be deleted afterwards.)
   (CPSC 16199); the set will show "possible recall" for the operator to check.
 
 **Outcome:** fix(marketing) commit. P-0004 stays BLOCKED (final state); re-drop it.
+
+## 2026-11-29 · Claude Code (claude-opus-5-5) — free models, label photos, richer details
+**Prompts** (verbatim):
+> cant switch to a stronger vision model atm, need to use the best of what exists, could you list those under openrouter that are free and advise, should we require that user takes photo of the serial?
+> yes we can do that and retest on a new post but the description is coming back abit thin - could we get more metadata on the item - e.g bottle size, material, that its anticolic etc - typically this is something we could get from. brave search or nemotron itself as well - remember these details matter to the buyer
+
+**Decisions:**
+- Free vision models bake-off on the real P-0004/P-0003 photos (through llm.py):
+  nemotron-3.5-super-vl best (kept); nemotron-3-nano-omni a usable backup; both Gemma 4
+  free models returned 429 every time; openrouter/free (random), particle-1 (coding) and
+  lyria (music) unsuitable.
+- Label photos, not for everything: recall-relevant categories (strollers, high chairs,
+  carriers, bouncers, walkers, bassinets, playpens, monitors), anything electric, or a
+  "possible" recall. An album captioned `label P-000N` is read for model number and
+  date; the recall check then matches that exact model (a model number with digits makes
+  the check exact: named in a recall = BLOCK, otherwise clear, never "possible").
+- Missed set items: the model lists every brand it reads; a brand no product accounts
+  for triggers "I also see X: part of this set?".
+- Richer details, still grounded: the vision model copies features printed on the item or
+  box (kept only when they appear in the text it read; brand/warnings filtered), shown as
+  "(photo)"; the web lookup asks for up to 8 buyer-relevant facts per category (capacity,
+  material, BPA free, anti-colic, teat level, weight limits...), searches without counts
+  like "(x4)", and matches brands ignoring dots and "'s" ("Dr Brown's" = "Dr. Brown's",
+  which had made the lookup find nothing). Captions carry up to 8 facts. The model's own
+  memory is not used as a source (it can't be cited).
+- Live re-run on P-0004: both products identified (bottles + Tommee Tippee warmer),
+  "8 oz / 250 ml" read off the box, and 6 sourced web facts for the bottles (8 oz,
+  Level 1 slow flow, 0m+, BPA-free, reduces colic, 4-pack). No facts for the warmer
+  without its model number.
+
+**Outcome:** feat(marketing) commit.

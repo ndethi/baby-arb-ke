@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -58,10 +59,13 @@ CATEGORIES: dict[str, str] = {
 PROMPT = """You identify pre-loved baby items for a Nairobi resale shop.
 The photos show one item, or a set of items sold together. Return ONE JSON object only:
 {"items": [{"brand": str|null, "model": str|null, "category": <one key>,
-            "item_name": str, "age_range": str|null, "confidence": number 0..1}],
- "visible_text": [str]}
+            "item_name": str, "age_range": str|null, "confidence": number 0..1,
+            "model_number": str|null, "manufacture_date": str|null,
+            "printed_features": [{"label": str, "value": str}]}],
+ "brands_seen": [str], "visible_text": [str]}
 One entry per distinct product (several identical bottles = one entry, e.g.
-item_name "bottles (x3)"), most important first, at most 4 entries.
+item_name "bottles (x3)"), most important first, at most 4 entries. A box or
+label of a different product (e.g. a bottle warmer next to bottles) is its own entry.
 
 Rules:
 - brand and model: ONLY from text you can read on the item, box or labels. If not
@@ -72,6 +76,15 @@ Rules:
 - item_name: a short plain name, e.g. "Music Walker", "FastAction Fold stroller".
 - age_range: only if printed (e.g. "6m+", "0-36m"), else null.
 - confidence: how sure you are of brand + model + category together.
+- model: the product line as printed (e.g. "Natural Flow", "Options+", "Modes Nest").
+- model_number / manufacture_date: only as printed on a label or sticker, else null.
+- printed_features: what a parent wants to know, copied as printed on the item or its
+  box: capacity (ml/oz), material, BPA free, anti-colic, teat or flow level, age,
+  weight limit, size, batteries, dishwasher safe. Label it (e.g. "Capacity": "260 ml").
+  Only text you can read in the photos; never from memory. At most 6 per item.
+  Not the brand or model again, and not warnings or instructions ("do not fill...").
+- brands_seen: every brand name you can read anywhere in the photos.
+- visible_text: the readable text, up to 40 short pieces.
 - Never mention prices."""
 
 
@@ -85,6 +98,9 @@ class _Raw(BaseModel):
     age_range: str | None = None
     visible_text: list[str] = Field(default_factory=list)
     confidence: float = 0.0
+    model_number: str | None = None
+    manufacture_date: str | None = None
+    printed_features: list[dict[str, Any]] = Field(default_factory=list)
 
     @field_validator("category")
     @classmethod
@@ -107,6 +123,9 @@ class Part:
     category: str = "other"
     item_name: str | None = None
     confidence: float = 0.0
+    model_number: str | None = None
+    manufacture_date: str | None = None
+    printed: tuple[tuple[str, str], ...] = ()  # (label, value) read off the item or box
 
     @property
     def title(self) -> str | None:
@@ -132,6 +151,18 @@ class Identification:
     degraded: bool = False
     reason: str | None = None
     parts: tuple[Part, ...] = ()
+    brands_seen: tuple[str, ...] = ()
+
+    @property
+    def unlisted_brands(self) -> list[str]:
+        """Brands read on the photos that match no identified product (a missed set item?)."""
+        known = [_norm(p.brand) for p in self.parts if p.brand]
+        out: list[str] = []
+        for brand in self.brands_seen:
+            b = _norm(brand)
+            if b and not any(b in k or k in b for k in known) and b not in map(_norm, out):
+                out.append(brand.strip())
+        return out
 
     @property
     def is_set(self) -> bool:
@@ -163,6 +194,29 @@ def _title(brand: str | None, model: str | None, item_name: str | None) -> str |
     if tidy and name and tidy.lower() in name.lower():
         return name
     return " ".join(x for x in (tidy, name) if x) or None
+
+
+def _norm(text: str | None) -> str:
+    return re.sub(r"[^a-z0-9]", "", (text or "").lower())
+
+
+# Labels and values that aren't product features (the model repeats these anyway).
+_NOT_FEATURES = re.compile(r"^(?:sub-?)?brand$|^model$|^name$|^product$|\bdo not\b|"
+                           r"\bwarning\b|\bcaution\b|fill line", re.IGNORECASE)
+
+
+def _printed(raw: list[dict[str, Any]], visible: str) -> tuple[tuple[str, str], ...]:
+    """Printed features the model also listed in the text it read (a cheap grounding check)."""
+    seen = _norm(visible)
+    out = []
+    for item in raw[:6]:
+        label, value = str(item.get("label") or "").strip(), str(item.get("value") or "").strip()
+        words = re.findall(r"[a-z0-9]+", value.lower())
+        if _NOT_FEATURES.search(label) or _NOT_FEATURES.search(value):
+            continue
+        if label and value and words and sum(w in seen for w in words) / len(words) >= 0.6:
+            out.append((label[:30], value[:60]))
+    return tuple(out)
 
 
 def _objects(text: str) -> list[dict[str, Any]]:
@@ -209,16 +263,19 @@ def identify(photos: Sequence[Path], completer: Completer = complete) -> Identif
     content: list[dict[str, Any]] = [{"type": "text", "text": PROMPT}]
     content += [{"type": "image_url", "image_url": {"url": uri}} for uri in images]
     result = completer("identify", [{"role": "user", "content": content}],
-                       max_tokens=700, temperature=0.0)
+                       max_tokens=1200, temperature=0.0)
     if result.degraded or not result.text:
         return Identification(degraded=True, reason=result.reason or "no reply")
     objects = _objects(result.text)
     entries: list[dict[str, Any]] = []
     visible: list[str] = []
+    brands: list[str] = []
     for obj in objects:  # {"items": [...]}, one flat object, or several flat objects
         items = obj.get("items")
         entries += [e for e in items if isinstance(e, dict)] if isinstance(items, list) else [obj]
         visible += [t for t in obj.get("visible_text") or [] if isinstance(t, str)]
+        brands += [t for t in obj.get("brands_seen") or [] if isinstance(t, str)]
+    seen_text = " ".join(visible)
     try:
         raws = [_Raw.model_validate(e) for e in entries[:MAX_PARTS]]
     except ValidationError as exc:
@@ -228,13 +285,19 @@ def identify(photos: Sequence[Path], completer: Completer = complete) -> Identif
         return Identification(degraded=True, reason="unreadable model reply: no item found")
     parts = tuple(Part(brand=(r.brand or "").strip() or None, model=(r.model or "").strip() or None,
                        category=r.category, item_name=(r.item_name or "").strip() or None,
-                       confidence=r.confidence) for r in raws)
+                       confidence=r.confidence,
+                       model_number=(r.model_number or "").strip() or None,
+                       manufacture_date=(r.manufacture_date or "").strip() or None,
+                       printed=_printed([f for f in r.printed_features if isinstance(f, dict)],
+                                        seen_text))
+                  for r in raws)
     main = raws[0]
     return Identification(
         brand=parts[0].brand, model=parts[0].model, category=parts[0].category,
         item_name=parts[0].item_name,
         age_range=(main.age_range or "").strip() or None,
-        visible_text=visible[:20],
+        visible_text=visible[:40],
         confidence=min(p.confidence for p in parts),
         parts=parts,
+        brands_seen=tuple(dict.fromkeys(b.strip() for b in brands if b.strip())),
     )

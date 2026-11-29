@@ -50,6 +50,8 @@ TICK_SECONDS = 300
 CODE = r"([PLC]-\d{4})"
 _MOVE = re.compile(rf"^move\s+{CODE}\s+(.+)$", re.IGNORECASE)
 _SIMPLE = re.compile(rf"^(skip|posted|test|show|collected|back)\s+{CODE}$", re.IGNORECASE)
+ANSWERS = frozenset({"price", "title", "set_extra"})  # Need answers that go to pl.answer
+_LABEL = re.compile(rf"^label\s+{CODE}\b", re.IGNORECASE)
 _SOLD = re.compile(rf"^sold\s+{CODE}\s*(.*)$", re.IGNORECASE)
 _SELLER = re.compile(rf"^(seller|fee)\s+{CODE}\s*(.*)$", re.IGNORECASE)
 _SIMPLE_STEPS: dict[str, Callable[[pl.Context, str], str]] = {
@@ -174,7 +176,7 @@ async def _respond(context: ContextTypes.DEFAULT_TYPE, deps: BotDeps, chat_id: i
         outs: list[Out] = [Album([result.image], caption="SOLD")] if result.image else []
         await send_outs(context, chat_id, [*outs, Text(result.text, result.buttons)])
         return
-    if isinstance(result, pl.Need) and result.what in {"price", "title"}:
+    if isinstance(result, pl.Need) and result.what in ANSWERS:
         _set_await(deps, chat_id, user_id, result.what, result.code)
     elif isinstance(result, pl.Question):
         _set_await(deps, chat_id, user_id, "edit", result.code)
@@ -239,6 +241,13 @@ async def _finish_album(context: ContextTypes.DEFAULT_TYPE, deps: BotDeps, chat_
         photos.append(bytes(await tg_file.download_as_bytearray()))
 
     caption: str = (entry["caption"] or "").strip()
+    if m := _LABEL.match(caption):  # a label photo for a listing in preview
+        code = m.group(1).upper()
+        await context.bot.send_message(chat_id, f"Reading the label for {code}…")
+        result: object = await run_flow(deps, str(user_id),
+                                        lambda ctx: pl.label(ctx, code, photos))
+        await _respond(context, deps, chat_id, user_id, result)
+        return
     content_kind: str | None = None
     post = re.match(r"^/post(?:@\w+)?\s+(\w+)\s*(.*)$", caption, re.IGNORECASE | re.DOTALL)
     if post:
@@ -300,7 +309,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not pending or not pending.get("what"):
         return
     what, code = pending["what"], pending.get("code") or ""
-    if what in {"price", "title"}:
+    if what in ANSWERS:
         result = await run_flow(deps, actor, lambda ctx: pl.answer(ctx, code, what, text))
     elif what == "edit":
         await context.bot.send_message(chat_id, f"Editing {code}…")
@@ -313,7 +322,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         result = await run_flow(deps, actor, lambda ctx: pl.move(ctx, code, text))
     else:
         return
-    if isinstance(result, Text) and what in {"price", "title", "edit"}:
+    if isinstance(result, Text) and what in {*ANSWERS, "edit"}:
         await send_outs(context, chat_id, [result])  # keep waiting for a usable answer
         return
     await _respond(context, deps, chat_id, user.id, result)
