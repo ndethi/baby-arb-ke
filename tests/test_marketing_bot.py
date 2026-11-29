@@ -94,7 +94,9 @@ async def test_ping_and_help_reply():
     update = MagicMock(effective_message=message)
     await ping(update, MagicMock())
     message.reply_text.assert_awaited_with("pong")
-    await help_command(update, MagicMock())
+    await help_command(update, MagicMock(args=[]))
+    assert "what do you want to do?" in message.reply_text.await_args.args[0]
+    await help_command(update, MagicMock(args=["all"]))
     assert "/ping" in message.reply_text.await_args.args[0]
 
 
