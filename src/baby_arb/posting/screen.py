@@ -2,8 +2,8 @@
 
 Sources:
 - babyReShop drop-to-draft skill, "Safety screen": BLOCK car seats, cots and
-  cribs, inclined sleepers and loungers, seated walkers, mattresses, bottles
-  and teethers; REVIEW carriers and straps, bouncers, bath seats, strollers,
+  cribs, inclined sleepers and loungers, seated walkers, mattresses and
+  teethers; REVIEW carriers and straps, bouncers, bath seats, strollers,
   anything with batteries or a heating element, magnets, plush.
 - docs/skills/compliance-checker step 5: drop-side cribs, inclined sleepers
   (Rock 'n Play class), Boppy newborn loungers and walkers are BLOCK.
@@ -34,11 +34,13 @@ BLOCK_RULES: dict[str, tuple[str, ...]] = {
     "lounger": (r"loungers?", r"boppy", r"dockatot", r"nest(?:ing)? pods?"),
     "seated_walker": (r"seated walkers?", r"baby walkers?", r"walkers? with (?:wheels|casters)"),
     "mattress": (r"mattress(?:es)?",),
-    "bottle": (r"bottles?", r"feeding bottles?"),
     "teether": (r"teethers?", r"teething (?:ring|toy)s?"),
 }
 
 REVIEW_RULES: dict[str, tuple[str, ...]] = {
+    # Was BLOCK; moved to REVIEW on the operator's decision (2026-11-29): check the
+    # bottles are clean and uncracked, and sell with new teats.
+    "bottle": (r"bottles?", r"feeding bottles?"),
     "carrier_or_strap": (r"carriers?", r"straps?", r"slings?", r"wraps?", r"ergobaby"),
     "bouncer": (r"bouncers?", r"rockers?", r"swings?"),
     "bath_seat": (r"bath seats?", r"bath rings?"),

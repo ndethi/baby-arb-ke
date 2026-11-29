@@ -87,7 +87,8 @@ def check_recall(brand: str | None, model: str | None, title: str | None,
     """
     if not brand or not brand.strip():
         return RecallCheck("unknown", "no brand, so recalls can't be checked")
-    recalls = fetch(brand.strip())
+    # "Dr. Brown's" -> "Dr. Brown": CPSC's title search is a plain substring match.
+    recalls = fetch(re.sub(r"['\u2019]s$", "", brand.strip()))
     if recalls is None:
         return RecallCheck("unknown", "CPSC recall database unreachable")
     brand_words = _words(brand)

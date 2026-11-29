@@ -43,6 +43,7 @@ class CaptionInput:
     seller: bool = False
     content_kind: str | None = None  # C-codes: teaser | tip | behind
     facts: tuple[str, ...] = ()  # looked-up details with a source, e.g. "Age range: 6m+"
+    separately: tuple[tuple[str, int], ...] = ()  # sets: other prices the admin gave
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,24 @@ def _first_line(item: CaptionInput) -> str:
     return " · ".join(parts)
 
 
+def separately_line(item: CaptionInput) -> str | None:
+    """'Also sold separately: Warmer KES 3,000 · ...' for a set, else None."""
+    if not item.separately:
+        return None
+    return ("Also sold separately: "
+            + " · ".join(f"{label} {_kes(amount)}" for label, amount in item.separately) + ".")
+
+
+def _with_separately(ig: str, item: CaptionInput) -> str:
+    """Put the separate prices just above the call to action (once)."""
+    line = separately_line(item)
+    if not line or line in ig:
+        return ig
+    paras = ig.split("\n\n")
+    at = next((i for i, p in enumerate(paras) if cta(item.code) in p), len(paras))
+    return "\n\n".join([*paras[:at], line, *paras[at:]])
+
+
 def template_captions(item: CaptionInput) -> Captions:
     """The deterministic house template."""
     if item.content_kind:
@@ -97,6 +116,8 @@ def template_captions(item: CaptionInput) -> Captions:
         lines.append(f"New in Nairobi from {_kes(item.ref_new_price)}.")
     if item.seller:
         lines.append("Seller listing: sold by a Nairobi parent, checked by us.")
+    if line := separately_line(item):
+        lines.append(line)
     lines.append(f"Pickup or delivery in Nairobi. {cta(item.code)}.")
     ig = "\n\n".join(lines) + "\n\n" + " ".join(BASE_TAGS)
     price = f" {_kes(item.price)}" if item.price is not None else ""
@@ -135,6 +156,7 @@ def validate_caption(text: str, item: CaptionInput, platform: Platform) -> list[
         if text.count(cta(item.code)) != 1:
             problems.append(f"must contain '{cta(item.code)}' exactly once")
         allowed = {a for a in (item.price, item.ref_new_price) if a is not None}
+        allowed |= {amount for _, amount in item.separately}
         stray = _amounts(text) - allowed
         if stray:
             problems.append("contains a price the admin did not give: "
@@ -222,7 +244,7 @@ def draft_captions(item: CaptionInput, completer: Completer = complete) -> Capti
     problems += [f"tiktok: {p}" for p in validate_caption(tiktok, item, "tiktok")]
     if problems:
         return Captions(template.ig, template.tiktok, "template", problems)
-    return Captions(ig, tiktok, "model")
+    return Captions(_with_separately(ig, item), tiktok, "model")
 
 
 def rewrite_caption(

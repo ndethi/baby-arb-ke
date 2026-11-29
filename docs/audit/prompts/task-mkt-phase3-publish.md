@@ -93,3 +93,39 @@ one live test post to be deleted afterwards.)
   was deliberately not called, so nothing was posted.
 
 **Outcome:** feat(marketing) reels commit.
+
+## 2026-11-29 · Claude Code (claude-opus-5-5) — first real drop: sets, bottles, identify
+**Prompt** (verbatim):
+> need to open up list to include bottles, p-004 blocked but nonetheless
+> still returning what is it, despite logo photo being clear, should be more intelligent than this , ideally after getting 3 photos should get all details, what vision model are we using, are we usign the search api, then consider sometimes will send a set of items
+
+**Findings on P-0004** (Dr. Brown's bottles + Tommee Tippee warmer, sold as a set):
+- The vision model answered with one JSON object per item; the parser took first "{" to
+  last "}" and failed ("Extra data"), so the bot asked "what is it?".
+- The line "1 bottle 700 All bottles 2500 Warmer 3000 Whole Set 5000 ..." made the price KES 1.
+- The typed title gave brand "Dr", which matched 1,481 unrelated CPSC recalls; the
+  search found an unrelated Amazon adapter.
+- "bottle" was BLOCK.
+
+**Decisions:**
+- Identify: prompt asks for {"items": [...]} (one entry per distinct product, max 4);
+  the parser accepts that, a flat object, or several objects with prose around them.
+  All album photos (up to 6) go to the model, not 3.
+- Sets: the screen sees every product's category; the recall check runs per product
+  and the worst result wins; the lookup runs per branded product (facts labelled by
+  product), with no single KE price reference for a set.
+- Price lists: two or more "label price" pairs make a price list. The bot asks which
+  is the headline price (never picks); the others go in the IG/FB caption as "Also
+  sold separately: ...", and caption validation allows exactly those amounts. A first
+  number under KES 100 is never a price.
+- Brand from a typed name: a short first word joins the next ("Dr Brown's" -> "Dr.
+  Brown"), and a trailing "'s" is dropped before the CPSC search.
+- Bottles: moved from BLOCK to REVIEW on the operator's explicit request (removing a
+  BLOCK term needs human approval; this entry and the PR record it). Teethers stay BLOCK.
+- Live re-run on P-0004's photos: identified automatically ("Dr Brown's baby bottles
+  (x4)", 0.95) but the free model did not list the warmer as a second product. A
+  stronger vision model is a cost decision left to the operator.
+- Live CPSC check: Tommee Tippee electric bottle/food warmers were recalled in 2016
+  (CPSC 16199); the set will show "possible recall" for the operator to check.
+
+**Outcome:** fix(marketing) commit. P-0004 stays BLOCKED (final state); re-drop it.

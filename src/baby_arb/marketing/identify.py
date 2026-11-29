@@ -29,7 +29,8 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from baby_arb.marketing.llm import LLMResult, complete
 
 AUTO_THRESHOLD = 0.8
-MAX_PHOTOS = 3
+MAX_PHOTOS = 6  # every photo of an album: sets need all of them
+MAX_PARTS = 4  # products in one set
 MAX_SIDE = 1024
 
 # category key -> words the safety screen and captions see
@@ -55,9 +56,12 @@ CATEGORIES: dict[str, str] = {
 }
 
 PROMPT = """You identify pre-loved baby items for a Nairobi resale shop.
-Look at the photos and return JSON only:
-{"brand": str|null, "model": str|null, "category": <one key>, "item_name": str,
- "age_range": str|null, "visible_text": [str], "confidence": number 0..1}
+The photos show one item, or a set of items sold together. Return ONE JSON object only:
+{"items": [{"brand": str|null, "model": str|null, "category": <one key>,
+            "item_name": str, "age_range": str|null, "confidence": number 0..1}],
+ "visible_text": [str]}
+One entry per distinct product (several identical bottles = one entry, e.g.
+item_name "bottles (x3)"), most important first, at most 4 entries.
 
 Rules:
 - brand and model: ONLY from text you can read on the item, box or labels. If not
@@ -72,6 +76,8 @@ Rules:
 
 
 class _Raw(BaseModel):
+    """One product as the model describes it."""
+
     brand: str | None = None
     model: str | None = None
     category: str = "other"
@@ -93,8 +99,28 @@ class _Raw(BaseModel):
 
 
 @dataclass(frozen=True)
+class Part:
+    """One product of a set."""
+
+    brand: str | None = None
+    model: str | None = None
+    category: str = "other"
+    item_name: str | None = None
+    confidence: float = 0.0
+
+    @property
+    def title(self) -> str | None:
+        """E.g. "Dr. Brown's Options+ bottles"."""
+        return _title(self.brand, self.model, self.item_name)
+
+
+@dataclass(frozen=True)
 class Identification:
-    """What the photos show. `degraded` when the model could not be used."""
+    """What the photos show. `degraded` when the model could not be used.
+
+    The top-level fields describe the first (main) product; `parts` lists every
+    product when the photos show a set.
+    """
 
     brand: str | None = None
     model: str | None = None
@@ -105,6 +131,12 @@ class Identification:
     confidence: float = 0.0
     degraded: bool = False
     reason: str | None = None
+    parts: tuple[Part, ...] = ()
+
+    @property
+    def is_set(self) -> bool:
+        """More than one distinct product."""
+        return len(self.parts) > 1
 
     @property
     def auto(self) -> bool:
@@ -113,17 +145,39 @@ class Identification:
 
     @property
     def title(self) -> str | None:
-        """E.g. "Huanger Music Walker"; None when nothing usable was found."""
-        brand = _tidy_brand(self.brand) if self.brand else None
-        name = (self.model or self.item_name or "").strip() or None
-        if brand and name and brand.lower() in name.lower():
-            return name
-        return " ".join(x for x in (brand, name) if x) or None
+        """E.g. "Huanger Music Walker", or "A & B" for a set; None when nothing usable."""
+        if self.is_set:
+            titles = [t for t in (p.title for p in self.parts) if t]
+            return " & ".join(titles[:3]) or None
+        return _title(self.brand, self.model, self.item_name)
 
     @property
     def category_words(self) -> str:
         """Our wording for the category (what the safety screen sees)."""
         return CATEGORIES.get(self.category, "baby item")
+
+
+def _title(brand: str | None, model: str | None, item_name: str | None) -> str | None:
+    tidy = _tidy_brand(brand) if brand else None
+    name = (model or item_name or "").strip() or None
+    if tidy and name and tidy.lower() in name.lower():
+        return name
+    return " ".join(x for x in (tidy, name) if x) or None
+
+
+def _objects(text: str) -> list[dict[str, Any]]:
+    """Every JSON object in a reply (models sometimes send one per item, or add prose)."""
+    decoder, out, i = json.JSONDecoder(), [], text.find("{")
+    while i != -1:
+        try:
+            obj, end = decoder.raw_decode(text, i)
+        except ValueError:
+            i = text.find("{", i + 1)
+            continue
+        if isinstance(obj, dict):
+            out.append(obj)
+        i = text.find("{", end)
+    return out
 
 
 def _tidy_brand(brand: str) -> str:
@@ -155,21 +209,32 @@ def identify(photos: Sequence[Path], completer: Completer = complete) -> Identif
     content: list[dict[str, Any]] = [{"type": "text", "text": PROMPT}]
     content += [{"type": "image_url", "image_url": {"url": uri}} for uri in images]
     result = completer("identify", [{"role": "user", "content": content}],
-                       max_tokens=400, temperature=0.0)
+                       max_tokens=700, temperature=0.0)
     if result.degraded or not result.text:
         return Identification(degraded=True, reason=result.reason or "no reply")
-    text = result.text
-    start, end = text.find("{"), text.rfind("}")
+    objects = _objects(result.text)
+    entries: list[dict[str, Any]] = []
+    visible: list[str] = []
+    for obj in objects:  # {"items": [...]}, one flat object, or several flat objects
+        items = obj.get("items")
+        entries += [e for e in items if isinstance(e, dict)] if isinstance(items, list) else [obj]
+        visible += [t for t in obj.get("visible_text") or [] if isinstance(t, str)]
     try:
-        raw = _Raw.model_validate(json.loads(text[start:end + 1]))
-    except (ValueError, ValidationError) as exc:
+        raws = [_Raw.model_validate(e) for e in entries[:MAX_PARTS]]
+    except ValidationError as exc:
         return Identification(degraded=True, reason=f"unreadable model reply: {str(exc)[:120]}")
+    raws = [r for r in raws if r.brand or r.model or r.item_name]
+    if not raws:
+        return Identification(degraded=True, reason="unreadable model reply: no item found")
+    parts = tuple(Part(brand=(r.brand or "").strip() or None, model=(r.model or "").strip() or None,
+                       category=r.category, item_name=(r.item_name or "").strip() or None,
+                       confidence=r.confidence) for r in raws)
+    main = raws[0]
     return Identification(
-        brand=(raw.brand or "").strip() or None,
-        model=(raw.model or "").strip() or None,
-        category=raw.category,
-        item_name=(raw.item_name or "").strip() or None,
-        age_range=(raw.age_range or "").strip() or None,
-        visible_text=[t for t in raw.visible_text if isinstance(t, str)][:20],
-        confidence=raw.confidence,
+        brand=parts[0].brand, model=parts[0].model, category=parts[0].category,
+        item_name=parts[0].item_name,
+        age_range=(main.age_range or "").strip() or None,
+        visible_text=visible[:20],
+        confidence=min(p.confidence for p in parts),
+        parts=parts,
     )

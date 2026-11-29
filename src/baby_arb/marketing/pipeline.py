@@ -52,6 +52,7 @@ from baby_arb.marketing.calendar import (
 from baby_arb.marketing.identify import CATEGORIES, Identification, identify
 from baby_arb.marketing.intake import (
     MAX_PHOTOS,
+    MIN_PRICE,
     ParsedLine,
     parse_line,
     parse_price,
@@ -220,7 +221,20 @@ def _caption_input(listing: Listing) -> cap.CaptionInput:
         seller=listing.kind == "seller",
         content_kind=_content_kind(listing),
         facts=caption_facts(listing),
+        separately=separately(listing),
     )
+
+
+def separately(listing: Listing) -> tuple[tuple[str, int], ...]:
+    """A set's other prices (from the admin's line), minus the headline one."""
+    pairs = [(str(label), int(amount)) for label, amount
+             in details_of(listing).get("price_list") or []]
+    if listing.price is not None:
+        for i, (_, amount) in enumerate(pairs):
+            if amount == listing.price:
+                del pairs[i]
+                break
+    return tuple(pairs)
 
 
 CAPTION_FACT_MAX = 60
@@ -355,6 +369,8 @@ def intake(
             listing.seller_id = create_seller(ctx.session, parsed.seller_name).id
     listing.layout = dump_layout(Layout(photo_order=list(range(1, len(photos) + 1))))
     listing.is_test = is_test
+    if content_kind is None and parsed.price_list:
+        _set_details(listing, price_list=[list(p) for p in parsed.price_list])
     ctx.session.add(listing)
     ctx.session.flush()
     _save_photos(ctx, code, photos)
@@ -374,7 +390,7 @@ def answer(ctx: Context, code: str, what: str, text: str) -> Step:
         raise FlowError(f"{listing.code} is past intake ({listing.status}).")
     if what == "price":
         price = parse_price(text.split()[0]) if text.split() else None
-        if price is None:
+        if price is None or price < MIN_PRICE:
             raise FlowError("Reply with the price only, e.g. 2000 or 2.5k.")
         listing.price, listing.price_source = price, "admin"
     elif what == "title":
@@ -413,23 +429,56 @@ def override(ctx: Context, code: str) -> Step:
     return advance(ctx, code)
 
 
+def brand_from_title(title: str) -> str:
+    """The brand at the start of a typed name: "Dr Brown's bottles" -> "Dr. Brown".
+
+    A short first word ("Dr", "Mr", "St") joins the next one; a trailing "'s" goes.
+    """
+    words = title.split()
+    first = words[0]
+    if len(first.rstrip(".")) <= 3 and first[:1].isupper() and len(words) > 1:
+        first = f"{first.rstrip('.')}. {words[1]}"
+    return re.sub(r"['\u2019]s$", "", first)
+
+
 def _recall_brand(listing: Listing) -> str | None:
-    """Brand to check: from the photos, else the first word of an admin-typed title."""
+    """Brand to check: from the photos, else the start of an admin-typed title."""
     if listing.brand:
         return listing.brand
     if listing.model_source == "admin" and listing.title:
-        return listing.title.split()[0]
+        return brand_from_title(listing.title)
     return None
 
 
+def set_parts(listing: Listing) -> list[dict[str, Any]]:
+    """The products of a set, as identified (empty for a single item or an admin title)."""
+    if listing.model_source == "admin":
+        return []  # the admin's words replaced the model's reading
+    parts: list[dict[str, Any]] = (details_of(listing).get("identify") or {}).get("parts") or []
+    return parts
+
+
+RECALL_ORDER = {"recalled": 3, "possible": 2, "unknown": 1, "clear": 0}
+
+
 def _recall_status(ctx: Context, listing: Listing) -> str | None:
-    """Run the recall check once per brand/model/title; None when not configured."""
+    """Run the recall check once per brand/model/title (per product for a set).
+
+    The worst result wins. None when no recall check is configured.
+    """
     if ctx.recall is None:
         return None
-    key = [_recall_brand(listing), listing.model, listing.title]
+    parts = set_parts(listing)
+    keys = ([[pt.get("brand"), pt.get("model"), pt.get("title")] for pt in parts] if parts
+            else [[_recall_brand(listing), listing.model, listing.title]])
     saved = details_of(listing).get("recall")
-    if not saved or saved.get("key") != key:
-        saved = {**ctx.recall(*key).to_json(), "key": key}
+    if not saved or saved.get("key") != keys:
+        checks = [ctx.recall(*k).to_json() for k in keys]
+        worst = max(checks, key=lambda c: RECALL_ORDER.get(c["status"], 1))
+        detail = worst["detail"] if len(checks) == 1 else "; ".join(
+            f"{k[2] or k[0] or 'item'}: {c['detail']}" for k, c in zip(keys, checks, strict=True))
+        saved = {"status": worst["status"], "detail": detail,
+                 "matches": [m for c in checks for m in c["matches"]], "key": keys}
         _set_details(listing, recall=saved)
         ctx.session.add(listing)
     status: str = saved["status"]
@@ -439,7 +488,8 @@ def _recall_status(ctx: Context, listing: Listing) -> str | None:
 def _screen(ctx: Context, listing: Listing) -> SafetyVerdictRow:
     # Our wording for a category key (e.g. "push walker"), never the model's.
     category = CATEGORIES.get(listing.category or "", listing.category)
-    result = screen(listing.title, listing.condition_note, category,
+    part_words = [CATEGORIES.get(pt.get("category") or "", "") for pt in set_parts(listing)]
+    result = screen(listing.title, listing.condition_note, category, *part_words,
                     recall=_recall_status(ctx, listing))
     reasons = [f"recalled ({details_of(listing)['recall']['detail']})" if r == "recalled" else r
                for r in result.reasons]
@@ -467,6 +517,12 @@ def advance(ctx: Context, code: str) -> Step:
     if listing.status == "INTAKE":
         if listing.kind != "content":
             if listing.price is None:
+                if price_list := details_of(listing).get("price_list"):
+                    options = " · ".join(f"{label} {amount:,}" for label, amount in price_list)
+                    return Need(code, "price", f"{code}: several prices in the line ({options}). "
+                                "Which is the price on the graphic? Reply with the number, e.g. "
+                                f"{price_list[-1][1]}. The others go in the caption as "
+                                "'also sold separately'.")
                 return Need(code, "price", f"{code}: what's the price? Reply with a number, "
                             "e.g. 2000. I never guess prices.")
             if not listing.title:
@@ -501,7 +557,10 @@ def _identify_once(ctx: Context, listing: Listing) -> Need | None:
         found = {"title": ident.title, "confidence": ident.confidence, "auto": ident.auto,
                  "category": ident.category, "brand": ident.brand, "model": ident.model,
                  "age_range": ident.age_range, "degraded": ident.degraded,
-                 "reason": ident.reason}
+                 "reason": ident.reason,
+                 "parts": [{"brand": pt.brand, "model": pt.model, "category": pt.category,
+                            "item_name": pt.item_name, "title": pt.title}
+                           for pt in ident.parts] if ident.is_set else []}
         _set_details(listing, identify=found)
         if not ident.degraded:
             listing.brand, listing.model = ident.brand, ident.model
@@ -534,11 +593,22 @@ def _lookup_once(ctx: Context, listing: Listing) -> None:
     """
     if ctx.lookup is None or not listing.title or "lookup" in details_of(listing):
         return
-    if not listing.brand and listing.model_source != "admin":
+    parts = [pt for pt in set_parts(listing) if pt.get("brand")]
+    if not parts and not listing.brand and listing.model_source != "admin":
         _set_details(listing, lookup={"facts": [], "price_ref": None,
                                       "notes": ["no brand visible, so no online lookup"]})
+    elif parts and len(set_parts(listing)) > 1:
+        merged: dict[str, Any] = {"facts": [], "price_ref": None, "notes": []}
+        for pt in parts[:3]:  # one lookup per branded product of the set
+            found = ctx.lookup(pt["title"], pt["brand"]).to_json()
+            name = pt.get("item_name") or pt["title"]
+            merged["facts"] += [{**f, "label": f"{name}: {f['label']}"}
+                                for f in found["facts"][:3]]
+            merged["notes"] += found["notes"]
+        # No single "new in Nairobi" price exists for a set of different things.
+        _set_details(listing, lookup=merged)
     else:
-        result = ctx.lookup(listing.title, listing.brand)
+        result = ctx.lookup(listing.title, _recall_brand(listing))
         _set_details(listing, lookup=result.to_json())
     ctx.session.add(listing)
     ctx.session.commit()
