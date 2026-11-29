@@ -71,6 +71,7 @@ class BotDeps:
     lookup: Callable[[str, str | None], LookupResult] | None = None
     recall: Callable[[str | None, str | None, str | None], RecallCheck] | None = None
     meta: MetaClient | None = None  # Phase 3 publishing (None: slot reminders)
+    reels: bool = False  # make the Reel MP4 after each preview and at publish time
     notifier_factory: Callable[[], Notifier] | None = None
     tick_enabled: bool = True
 
@@ -181,6 +182,25 @@ async def _respond(context: ContextTypes.DEFAULT_TYPE, deps: BotDeps, chat_id: i
         _set_await(deps, chat_id, user_id, None)
     if isinstance(result, pl.Need | pl.Blocked | pl.Preview | pl.Question):
         await send_outs(context, chat_id, step_messages(result))
+    if isinstance(result, pl.Preview) and deps.reels:
+        # ~20 s of video work: the preview goes first, the Reel follows.
+        context.application.create_task(_send_reel(context, deps, chat_id, result.code))
+
+
+async def _send_reel(context: ContextTypes.DEFAULT_TYPE, deps: BotDeps, chat_id: int,
+                     code: str) -> None:
+    """Make the round's Reel and send it; a failure is a message, never a crash."""
+    from baby_arb.marketing.render.reel import ReelError
+
+    try:
+        path = await asyncio.to_thread(_in_session, deps, "system",
+                                       lambda ctx: pl.make_reel(ctx, code))
+        await context.bot.send_video(chat_id, path.read_bytes(), caption=f"{code} · Reel",
+                                     supports_streaming=True)
+    except (pl.FlowError, ReelError, NetworkError, OSError) as exc:
+        logger.error("reel failed", code=code, error=str(exc))
+        await context.bot.send_message(chat_id, f"⚠️ {code}: no Reel this round ({exc}). "
+                                       "The stills are fine to approve.")
 
 
 # --------------------------------------------------------------------------- photos
@@ -457,7 +477,7 @@ def _tick_once(deps: BotDeps) -> list[str]:
     cfg = deps.load_cfg()
     with Session(deps.engine) as session:
         return tick(session, cfg, deps.notifier_factory(), deps.ops_chat_id, utcnow(),
-                    meta=deps.meta, assets_dir=deps.assets_dir)
+                    meta=deps.meta, assets_dir=deps.assets_dir, reels=deps.reels)
 
 
 async def run_tick(deps: BotDeps) -> list[str]:

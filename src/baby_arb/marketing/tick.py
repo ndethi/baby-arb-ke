@@ -54,6 +54,10 @@ class Notifier(Protocol):
         """Send an album."""
         ...
 
+    def send_video(self, chat_id: int, path: Path, caption: str | None = None) -> dict[str, Any]:
+        """Send one MP4."""
+        ...
+
 
 @dataclass(frozen=True)
 class Digest:
@@ -78,7 +82,8 @@ def buttons(*rows: list[tuple[str, str]]) -> dict[str, Any]:
                                 for row in rows]}
 
 
-def _assets(session: Session, listing: Listing, skip: frozenset[str] = frozenset()) -> list[Path]:
+def _assets(session: Session, listing: Listing, skip: frozenset[str] = frozenset({"reel"})
+            ) -> list[Path]:
     rows = session.exec(
         select(Render).where(Render.listing_code == listing.code, Render.round == listing.round)
         .order_by(col(Render.id))
@@ -115,9 +120,16 @@ def _remind(session: Session, cfg: CalendarConfig, notifier: Notifier, chat: int
 
 
 def _publish(session: Session, cfg: CalendarConfig, notifier: Notifier, chat: int,
-             row: ScheduleRow, now: datetime, meta: MetaClient, assets_dir: Path) -> str:
-    """Publish a due slot; on any failure send the files for manual posting."""
-    from baby_arb.marketing.publish import publish_listing
+             row: ScheduleRow, now: datetime, meta: MetaClient, assets_dir: Path,
+             reels: bool = False) -> str:
+    """Publish a due slot; a failed feed post sends the files for manual posting.
+
+    The Reel is extra: if it can't be made or published, the post still goes
+    live and the MP4 (when there is one) comes with the manual files.
+    """
+    from baby_arb.marketing.pipeline import FlowError, reel_for
+    from baby_arb.marketing.publish import REEL, publish_listing
+    from baby_arb.marketing.render.reel import ReelError
 
     listing = session.get(Listing, row.listing_code)
     if listing is None:  # pragma: no cover - FK guarantees it
@@ -125,9 +137,20 @@ def _publish(session: Session, cfg: CalendarConfig, notifier: Notifier, chat: in
     row.reminded_at = now  # claim the slot first: a second tick never double-posts
     session.add(row)
     session.commit()
+    reel: Path | None = None
+    notes: list[str] = []
+    if reels:
+        try:
+            reel = reel_for(session, listing, assets_dir)
+        except (FlowError, ReelError) as exc:
+            notes.append(f"No Reel this time ({exc}).")
     result = publish_listing(session, meta, listing, row,
-                             assets_dir / "ready" / listing.code / "publish")
-    lines = [f"{p.platform.title()}: {p.url or p.post_id}" for p in result.live]
+                             assets_dir / "ready" / listing.code / "publish", reel=reel)
+    lines = [f"{p.platform.title()}{' Reel' if p.kind == 'reel' else ''}: {p.url or p.post_id}"
+             for p in result.live]
+    if REEL in result.failed:
+        notes.append(f"The Reel didn't publish ({result.failed.pop(REEL)}); "
+                     "post the MP4 above by hand.")
     if result.failed:
         _remind(session, cfg, notifier, chat, row, now)
         failed = ", ".join(f"{k} ({v})" for k, v in result.failed.items())
@@ -141,13 +164,15 @@ def _publish(session: Session, cfg: CalendarConfig, notifier: Notifier, chat: in
     move_listing(session, listing, "LIVE", "system", "published")
     listing.live_at = as_utc(now)  # listings columns keep no timezone: store UTC
     session.commit()
-    manual = _assets(session, listing, skip=frozenset({"feed"}))  # feed is already live
+    manual = _assets(session, listing, skip=frozenset({"feed", "reel"}))  # feed is live
     if manual:
         notifier.send_media_group(chat, manual, caption=f"{listing.code} · story + TikTok")
+    if reel is not None:
+        notifier.send_video(chat, reel, caption=f"{listing.code} · video for TikTok")
     if listing.caption_tiktok:
         notifier.send_message(chat, f"TikTok caption ({listing.code}):\n\n"
                               f"{listing.caption_tiktok}")
-    notifier.send_message(chat, f"📣 {listing.code} is live.\n" + "\n".join(lines)
+    notifier.send_message(chat, f"📣 {listing.code} is live.\n" + "\n".join(lines + notes)
                           + "\nStory and TikTok are above to post by hand.",
                           reply_markup=buttons([("💰 Sold", f"a:sold:{listing.code}")]))
     return f"published {listing.code}"
@@ -242,7 +267,7 @@ def _digests(session: Session, cfg: CalendarConfig, notifier: Notifier, chat: in
 
 def tick(session: Session, cfg: CalendarConfig, notifier: Notifier, ops_chat_id: int,
          now: datetime, meta: MetaClient | None = None,
-         assets_dir: Path = Path("assets")) -> list[str]:
+         assets_dir: Path = Path("assets"), reels: bool = False) -> list[str]:
     """Run one calendar tick. Returns what happened (empty when nothing did).
 
     With `meta` (publishing switched on), due posts are published; test listings
@@ -264,7 +289,7 @@ def tick(session: Session, cfg: CalendarConfig, notifier: Notifier, ops_chat_id:
         listing = session.get(Listing, row.listing_code)
         if meta is not None and listing is not None and not listing.is_test:
             done.append(_publish(session, cfg, notifier, ops_chat_id, row, now, meta,
-                                 assets_dir))
+                                 assets_dir, reels))
         else:
             done.append(_remind(session, cfg, notifier, ops_chat_id, row, now))
     late = session.exec(

@@ -35,11 +35,14 @@ from baby_arb.posting.tables import Listing, Photo, Publication, Render, Schedul
 log = structlog.get_logger(__name__)
 
 GRAPH = "https://graph.facebook.com/v23.0"
+RUPLOAD = "https://rupload.facebook.com/ig-api-upload/v23.0"  # Reel bytes, no public URL
 TIMEOUT = 120.0
 MAX_PHOTOS = 4  # raw photos after the feed graphic (carousel limit is 10)
 FEED_SIZE = (1080, 1350)
 IG_CAPTION_MAX = 2200
 PLATFORMS = ("facebook", "instagram")
+REEL = "instagram reel"  # PublishResult key for the Reel (a soft failure)
+REEL_WAIT_TRIES = 60  # x 3 s: Instagram processes video for up to ~3 minutes
 
 
 class MetaError(RuntimeError):
@@ -149,6 +152,33 @@ class MetaClient:
         """Replace a Page post's text (Instagram's API can't edit captions)."""
         self.call("POST", post_id, {"message": message}, as_page=True)
 
+    def instagram_reel(self, caption: str, video: Path) -> tuple[str, str | None]:
+        """Upload an MP4 straight to Instagram (resumable upload) and publish it as a Reel.
+
+        share_to_feed is off: the carousel already sits in the grid; the Reel shows
+        in the Reels tab and to non-followers.
+        """
+        ig = self.ig_user_id
+        body = self.call("POST", f"{ig}/media", {"media_type": "REELS",
+                                                 "upload_type": "resumable",
+                                                 "caption": caption, "share_to_feed": "false"})
+        container = str(body["id"])
+        uri = str(body.get("uri") or f"{RUPLOAD}/{container}")
+        data = video.read_bytes()
+        try:
+            resp = self._http.post(uri, content=data, headers={
+                "Authorization": f"OAuth {self._token}", "offset": "0",
+                "file_size": str(len(data))})
+            ok = resp.status_code < 400 and resp.json().get("success", True)
+        except (httpx.HTTPError, ValueError) as exc:
+            raise MetaError(f"reel upload: {type(exc).__name__}") from None
+        if not ok:
+            raise MetaError(f"reel upload refused ({resp.status_code})")
+        self._wait_ready(container, tries=REEL_WAIT_TRIES)
+        media_id = str(self.call("POST", f"{ig}/media_publish", {"creation_id": container})["id"])
+        link = self.call("GET", media_id, {"fields": "permalink"}).get("permalink")
+        return media_id, link
+
     def delete(self, object_id: str, platform: str) -> None:
         """Delete a Page post or Instagram media (used to clean up test posts)."""
         self.call("DELETE", object_id, as_page=platform == "facebook")
@@ -203,21 +233,24 @@ def _twice(fn: Callable[[], tuple[str, str | None]]) -> tuple[str, str | None]:
 
 
 def publish_listing(session: Session, meta: MetaClient, listing: Listing,
-                    row: ScheduleRow | None, out_dir: Path) -> PublishResult:
-    """Publish one listing to the Page and Instagram; record every outcome.
+                    row: ScheduleRow | None, out_dir: Path,
+                    reel: Path | None = None) -> PublishResult:
+    """Publish one listing to the Page and Instagram (and its Reel); record every outcome.
 
-    Platforms already LIVE for this schedule row are skipped, so a second run
+    Posts already LIVE for this schedule row are skipped, so a second run
     never double-posts.
     """
     result = PublishResult()
     channels = set(row.channels.split(",")) if row else set(PLATFORMS)
-    done = {p.platform for p in session.exec(select(Publication).where(
+    done = {(p.platform, p.kind) for p in session.exec(select(Publication).where(
         Publication.listing_code == listing.code, Publication.status == "LIVE",
         Publication.schedule_id == (row.id if row else None))).all()}
-    wanted = [p for p in PLATFORMS if p in channels and p not in done]
+    wanted = [p for p in PLATFORMS if p in channels and (p, "feed") not in done]
+    caption = (listing.caption_ig or listing.title or listing.code)[:IG_CAPTION_MAX]
+    if reel is not None and "instagram" in channels and ("instagram", "reel") not in done:
+        _publish_reel(session, meta, listing, row, caption, reel, result)
     if not wanted:
         return result
-    caption = (listing.caption_ig or listing.title or listing.code)[:IG_CAPTION_MAX]
     try:
         images = post_images(session, listing, out_dir)
         uploaded = [meta.upload_hidden_photo(p) for p in images]
@@ -245,6 +278,21 @@ def publish_listing(session: Session, meta: MetaClient, listing: Listing,
         session.add(pub)
         session.commit()
     return result
+
+
+def _publish_reel(session: Session, meta: MetaClient, listing: Listing,
+                  row: ScheduleRow | None, caption: str, reel: Path,
+                  result: PublishResult) -> None:
+    pub = Publication(listing_code=listing.code, schedule_id=row.id if row else None,
+                      platform="instagram", kind="reel", status="LIVE")
+    try:
+        pub.post_id, pub.url = _twice(lambda: meta.instagram_reel(caption, reel))
+        result.live.append(pub)
+    except MetaError as exc:
+        pub.status, pub.error = "FAILED", str(exc)
+        result.failed[REEL] = str(exc)
+    session.add(pub)
+    session.commit()
 
 
 def make_meta(settings: Any) -> MetaClient | None:

@@ -75,6 +75,25 @@ class OpsSender:
         result: dict[str, Any] = resp.json()["result"]
         return result
 
+    def send_video(self, chat_id: int, path: Path, caption: str | None = None) -> dict[str, Any]:
+        """Send one local MP4; returns Telegram's `result` object.
+
+        Raises:
+            DestinationNotAllowedError: chat_id is not allow-listed.
+            httpx.HTTPStatusError: Telegram rejected the call.
+        """
+        self._check(chat_id)
+        data = {"chat_id": str(chat_id), "supports_streaming": "true"}
+        if caption:
+            data["caption"] = caption[:1024]
+        with path.open("rb") as fh:
+            resp = self._client.post(f"{API_BASE}/bot{self._token}/sendVideo", data=data,
+                                     files={"video": (path.name, fh, "video/mp4")},
+                                     timeout=MEDIA_TIMEOUT)
+        resp.raise_for_status()
+        result: dict[str, Any] = resp.json()["result"]
+        return result
+
     def send_media_group(
         self, chat_id: int, paths: Sequence[Path], caption: str | None = None
     ) -> list[dict[str, Any]]:

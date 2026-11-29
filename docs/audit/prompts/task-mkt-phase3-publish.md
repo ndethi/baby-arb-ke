@@ -71,3 +71,25 @@ one live test post to be deleted afterwards.)
 - Seller listings now publish like own stock once approved.
 
 **Outcome:** feat(marketing) seller listings commit. Not done: Reels video, SOLD story via API.
+
+## 2026-11-29 · Claude Code (claude-opus-5-5) — Reels video
+**Prompt** (verbatim):
+> go ahead with the reels video
+
+**Decisions:**
+- ffmpeg comes from the `imageio-ffmpeg` package (bundled binary) instead of a system
+  install, so the dependency lives in pyproject.
+- The video is built from the round's rendered TikTok frames, so it always matches the
+  approved stills: slow 5% zoom per frame (alternating in/out so overlays line up at each
+  crossfade), 0.4 s crossfades, 15-30 s, 1080x1920, 30 fps, H.264 + silent AAC (no music;
+  sound is added in each app). Frames are drawn with Pillow (sub-pixel crops) and piped to
+  ffmpeg: ffmpeg's zoompan at 4K was far too slow on this Mac (>5 min); this takes ~20 s.
+- Because of those ~20 s, the preview is sent first and the Reel follows as a video; it is
+  made once per round. Edits that trim the video are not built.
+- Instagram Reel through resumable upload (bytes to rupload.facebook.com, no public URL
+  needed), share_to_feed=false so the grid keeps only the carousel. A failed Reel doesn't
+  block the post going live; the MP4 is sent for TikTok either way.
+- Live check: P-0003's Reel uploaded and finished processing on Instagram; media_publish
+  was deliberately not called, so nothing was posted.
+
+**Outcome:** feat(marketing) reels commit.

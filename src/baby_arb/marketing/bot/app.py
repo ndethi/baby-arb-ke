@@ -70,6 +70,7 @@ def make_deps(settings: Settings, access: Access, tick_enabled: bool = True) -> 
         lookup=make_lookup(settings.brave_search_api_key, engine, settings.brave_daily_call_cap),
         recall=make_recall(),
         meta=make_meta(settings),
+        reels=True,
         tick_enabled=tick_enabled,
     )
 

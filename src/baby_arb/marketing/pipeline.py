@@ -958,14 +958,48 @@ def posted(ctx: Context, code: str) -> str:
     return f"📣 {listing.code} marked posted. It's live."
 
 
+def make_reel(ctx: Context, code: str) -> Path:
+    """The Reel MP4 for the listing's latest round (made once per round, ~20 s).
+
+    Raises:
+        FlowError: no rendered TikTok frames.
+        ReelError: the video could not be made.
+    """
+    return reel_for(ctx.session, get_listing(ctx.session, code), ctx.assets_dir)
+
+
+def reel_for(session: Session, listing: Listing, assets_dir: Path) -> Path:
+    """make_reel without a Context (the calendar tick uses it)."""
+    from baby_arb.marketing.render.reel import render_reel
+
+    rows = session.exec(select(Render).where(
+        Render.listing_code == listing.code, Render.round == listing.round)).all()
+    made = next((r for r in rows if r.asset == "reel" and Path(r.path).is_file()), None)
+    if made is not None:
+        return Path(made.path)
+    stills = sorted((r for r in rows if r.asset.startswith("tiktok_")),
+                    key=lambda r: int(r.asset.split("_")[1]))
+    if not stills:
+        raise FlowError(f"{listing.code} has no TikTok frames to make a Reel from.")
+    out = render_reel([Path(r.path) for r in stills],
+                      assets_dir / "ready" / listing.code / f"r{listing.round}" / "reel.mp4")
+    session.add(Render(listing_code=listing.code, round=listing.round, asset="reel",
+                       path=str(out), template_version=stills[0].template_version))
+    session.commit()
+    return out
+
+
+NOT_IMAGES = frozenset({"reel"})  # videos never go in an image album
+
+
 def latest_assets(session: Session, code: str) -> list[Path]:
-    """Asset paths of the listing's latest round, feed first."""
+    """Image asset paths of the listing's latest round, feed first."""
     listing = get_listing(session, code)
     rows = session.exec(
         select(Render).where(Render.listing_code == listing.code, Render.round == listing.round)
         .order_by(col(Render.id))
     ).all()
-    return [Path(r.path) for r in rows]
+    return [Path(r.path) for r in rows if r.asset not in NOT_IMAGES]
 
 
 CLOSABLE = ("INTAKE", "SCREENED", "RENDERED", "PREVIEW", "EDITING", "APPROVED", "SCHEDULED")

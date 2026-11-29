@@ -135,6 +135,8 @@ def mkt_test(code: str) -> None:
 def mkt_publish(
     code: str,
     allow_test: Annotated[bool, typer.Option(help="Also publish a test listing")] = False,
+    with_reel: Annotated[bool, typer.Option("--reel/--no-reel",
+                                            help="Also publish the Instagram Reel")] = True,
 ) -> None:
     """Publish a rendered listing to Instagram and the Page right now (outside the calendar).
 
@@ -155,8 +157,9 @@ def mkt_publish(
             raise pl.FlowError(f"{listing.code} is a test listing; add --allow-test.")
         if listing.status in {"BLOCKED", "REJECTED", "INTAKE", "SCREENED"}:
             raise pl.FlowError(f"{listing.code} is {listing.status}; nothing to publish.")
+        reel = pl.make_reel(ctx, listing.code) if with_reel else None
         result = publish_listing(ctx.session, meta, listing, None,
-                                 ctx.assets_dir / "ready" / listing.code / "publish")
+                                 ctx.assets_dir / "ready" / listing.code / "publish", reel=reel)
         lines = [f"{p.platform}: {p.url or p.post_id}" for p in result.live]
         lines += [f"{k} FAILED: {v}" for k, v in result.failed.items()]
         return "\n".join(lines) or "Already published."
@@ -250,6 +253,14 @@ def mkt_stock() -> None:
 
     with Session(get_engine(get_settings().database_url)) as session:
         console.print(inv.stock(session, utcnow()), emoji=False)
+
+
+@mkt_app.command("reel")
+def mkt_reel(code: str) -> None:
+    """Make (or find) the Reel MP4 for a listing's latest round."""
+    from baby_arb.marketing import pipeline as pl
+
+    _show(str(_run(lambda ctx: pl.make_reel(ctx, code))))
 
 
 @mkt_app.command("render")
@@ -374,6 +385,11 @@ class PrintNotifier:
         console.print(f"[dim]→ {chat_id}[/dim] album: {', '.join(p.name for p in paths)}")
         return []
 
+    def send_video(self, chat_id: int, path: Path, caption: str | None = None) -> dict[str, Any]:
+        """Print a video."""
+        console.print(f"[dim]→ {chat_id}[/dim] video: {path.name}")
+        return {}
+
 
 @cal_app.command("tick")
 def cal_tick(
@@ -404,7 +420,8 @@ def cal_tick(
     meta = None if dry_run else make_meta(settings)
     with Session(get_engine(settings.database_url)) as session:
         done = tick(session, load_config(), notifier, settings.telegram_ops_chat_id, utcnow(),
-                    meta=meta, assets_dir=Path(settings.marketing_assets_dir))
+                    meta=meta, assets_dir=Path(settings.marketing_assets_dir),
+                    reels=not dry_run)
     for line in done:  # empty output when nothing happened (Hermes no_agent stays silent)
         console.print(line)
 
