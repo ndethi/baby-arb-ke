@@ -69,9 +69,11 @@ def step_messages(step: Step) -> list[Out]:
     if isinstance(step, Need):
         return [Text(step.message)]
     if isinstance(step, Blocked):
-        reasons = ", ".join(r.replace("_", " ") for r in step.reasons)
-        return [Text(f"⛔ {step.code} blocked: {reasons}. This is on the never-sell list, "
-                     "so it can't be listed.")]
+        reasons = ", ".join(r if r.startswith("recalled") else r.replace("_", " ")
+                            for r in step.reasons)
+        why = ("It matches a safety recall" if any(r.startswith("recalled") for r in step.reasons)
+               else "This is on the never-sell list")
+        return [Text(f"⛔ {step.code} blocked: {reasons}. {why}, so it can't be listed.")]
     if isinstance(step, Question):
         return [Text(f"{step.code}: {step.text}")]
     assets = [a for a in step.assets if a.is_file()][:ALBUM_LIMIT]

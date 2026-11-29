@@ -78,3 +78,17 @@
   runs only for a brand read from the photos or a name the admin typed or confirmed; a
   correction clears the model's brand. The preview says when the lookup was skipped.
 - Meta setup: listed for the operator in chat (spec section 12); nothing set up from here.
+
+## 2026-11-29 · Claude Code (claude-opus-5-5)
+**Prompt** (verbatim; secrets redacted):
+> [pasted brief] Connect to Chrome and walk through the Meta setup from your Phase 3 checklist ... stop and hand to me for any password/2FA prompt. Do NOT read or copy the App Secret or the token ... You may write META_APP_ID and META_PAGE_ID into .env. Don't post anything. When I say the token is in, run the read-only checks.
+> here is the token, i trust you load it accordingly [REDACTED]
+> lets get the meta_app_secret and we close the meta developer bit
+> done, check its working, build the recall feature more minimally and lets see if we can quickly move on to the next phase
+
+**Decisions:**
+- Meta setup done in the operator's Chrome (no repo change): Business app "babyReShop KE Publisher" in Development mode, Admin system user with partial (not full) Page/IG access and "Develop app", never-expiring token with the 9 scopes. Terms/policy screens and the App Secret were left to the operator. Values live only in the gitignored .env; read-only Graph checks passed (token valid, never expires, all scopes, Page and IG reachable, app secret proof OK).
+- Recall check kept minimal: CPSC SaferProducts API searched by brand (title + manufacturer), no key, no model calls. Every model-name word in a recall's title/product names -> BLOCK; only title words -> REVIEW ("possible"), because generic words like "high chair" are too loose to block on; unreachable or no brand -> REVIEW ("unknown"), never clear. Cached per brand/model/title in listings.details and re-run when they change.
+- CPSC is US-only; KE-specific recalls (KEBS) are not covered.
+
+**Outcome:** feat(marketing) recall check commit; video (Reels/TikTok MP4) still not built.

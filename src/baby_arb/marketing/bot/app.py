@@ -25,6 +25,7 @@ from baby_arb.marketing.bot.send import OpsSender
 from baby_arb.marketing.calendar import load_config
 from baby_arb.marketing.llm import complete
 from baby_arb.marketing.lookup import make_lookup
+from baby_arb.marketing.recall import make_recall
 from baby_arb.marketing.render.static import render_listing
 from baby_arb.storage.db import get_engine
 
@@ -66,6 +67,7 @@ def make_deps(settings: Settings, access: Access, tick_enabled: bool = True) -> 
         completer=complete,
         notifier_factory=lambda: OpsSender(token, access),
         lookup=make_lookup(settings.brave_search_api_key, engine, settings.brave_daily_call_cap),
+        recall=make_recall(),
         tick_enabled=tick_enabled,
     )
 

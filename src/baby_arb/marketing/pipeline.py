@@ -59,6 +59,7 @@ from baby_arb.marketing.intake import (
 )
 from baby_arb.marketing.llm import complete
 from baby_arb.marketing.lookup import LookupResult
+from baby_arb.marketing.recall import RecallCheck
 from baby_arb.marketing.render.layout import TEMPLATE_VERSION, Layout, dump_layout, load_layout
 from baby_arb.marketing.render.static import ListingView, RenderResult, render_listing
 from baby_arb.marketing.states import move_listing, move_schedule
@@ -148,6 +149,8 @@ class Context:
     # and online lookup (None: no Brave key, skipped).
     identifier: Callable[[list[Path]], Identification] | None = None
     lookup: Callable[[str, str | None], LookupResult] | None = None
+    # Recall check (brand, model, title) -> RecallCheck; None: not checked (REVIEW).
+    recall: Callable[[str | None, str | None, str | None], RecallCheck] | None = None
 
 
 # --------------------------------------------------------------------------- helpers
@@ -406,12 +409,38 @@ def override(ctx: Context, code: str) -> Step:
     return advance(ctx, code)
 
 
+def _recall_brand(listing: Listing) -> str | None:
+    """Brand to check: from the photos, else the first word of an admin-typed title."""
+    if listing.brand:
+        return listing.brand
+    if listing.model_source == "admin" and listing.title:
+        return listing.title.split()[0]
+    return None
+
+
+def _recall_status(ctx: Context, listing: Listing) -> str | None:
+    """Run the recall check once per brand/model/title; None when not configured."""
+    if ctx.recall is None:
+        return None
+    key = [_recall_brand(listing), listing.model, listing.title]
+    saved = details_of(listing).get("recall")
+    if not saved or saved.get("key") != key:
+        saved = {**ctx.recall(*key).to_json(), "key": key}
+        _set_details(listing, recall=saved)
+        ctx.session.add(listing)
+    status: str = saved["status"]
+    return status
+
+
 def _screen(ctx: Context, listing: Listing) -> SafetyVerdictRow:
     # Our wording for a category key (e.g. "push walker"), never the model's.
     category = CATEGORIES.get(listing.category or "", listing.category)
-    result = screen(listing.title, listing.condition_note, category)
+    result = screen(listing.title, listing.condition_note, category,
+                    recall=_recall_status(ctx, listing))
+    reasons = [f"recalled ({details_of(listing)['recall']['detail']})" if r == "recalled" else r
+               for r in result.reasons]
     row = SafetyVerdictRow(listing_code=listing.code, verdict=result.verdict,
-                           reasons=json.dumps(result.reasons),
+                           reasons=json.dumps(reasons),
                            recall_source=result.recall_source)
     previous = latest_verdict(ctx.session, listing.code)
     if (previous is not None and previous.override_by and result.verdict == "REVIEW"
@@ -522,6 +551,11 @@ def _info_lines(listing: Listing) -> list[str]:
     for note in (details_of(listing).get("lookup") or {}).get("notes") or []:
         if note.startswith("no brand"):
             lines.append(f"Online lookup skipped: {note}. Edit 'title <brand model>' to add it.")
+    recall = details_of(listing).get("recall")
+    if recall:
+        mark = {"clear": "\N{WHITE HEAVY CHECK MARK}", "recalled": "\N{NO ENTRY}"}.get(
+            recall["status"], "\N{WARNING SIGN}")
+        lines.append(f"{mark} Recall: {recall['detail']}.")
     ref = _price_ref(listing)
     if ref and ref.get("amount") != listing.ref_new_price:
         lines.append(f"Seen new at KES {ref['amount']:,} on {_host(ref['url'])}.")

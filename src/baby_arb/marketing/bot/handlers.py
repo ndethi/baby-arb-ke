@@ -32,6 +32,7 @@ from baby_arb.marketing.bot.cards import HELP, Album, Out, Text, step_messages
 from baby_arb.marketing.bot.send import telegram_copy
 from baby_arb.marketing.calendar import CONTENT_KINDS, CalendarConfig, format_week, week_view
 from baby_arb.marketing.lookup import LookupResult
+from baby_arb.marketing.recall import RecallCheck
 from baby_arb.marketing.render.static import RenderError
 from baby_arb.marketing.tick import Notifier, tick
 from baby_arb.posting.store import get_flag, set_flag
@@ -63,6 +64,7 @@ class BotDeps:
     renderer: pl.Renderer
     completer: pl.Completer
     lookup: Callable[[str, str | None], LookupResult] | None = None
+    recall: Callable[[str | None, str | None, str | None], RecallCheck] | None = None
     notifier_factory: Callable[[], Notifier] | None = None
     tick_enabled: bool = True
 
@@ -102,7 +104,8 @@ def _in_session(deps: BotDeps, actor: str, fn: Callable[[pl.Context], T]) -> T:
     with Session(deps.engine) as session:
         ctx = pl.Context(session=session, cfg=deps.load_cfg(), assets_dir=deps.assets_dir,
                          actor=actor, now=utcnow(), renderer=deps.renderer,
-                         completer=deps.completer, lookup=deps.lookup)
+                         completer=deps.completer, lookup=deps.lookup,
+                         recall=deps.recall)
         return fn(ctx)
 
 

@@ -36,6 +36,7 @@ def _run(fn: Callable[[Any], T]) -> T:
     from baby_arb.marketing import pipeline as pl
     from baby_arb.marketing.calendar import load_config
     from baby_arb.marketing.lookup import make_lookup
+    from baby_arb.marketing.recall import make_recall
     from baby_arb.marketing.render.static import render_listing
     from baby_arb.posting.tables import utcnow
     from baby_arb.storage.db import get_engine
@@ -49,6 +50,7 @@ def _run(fn: Callable[[Any], T]) -> T:
             renderer=partial(render_listing, channel=settings.render_browser_channel),
             lookup=make_lookup(settings.brave_search_api_key, engine,
                                settings.brave_daily_call_cap),
+            recall=make_recall(),
         )
         try:
             return fn(ctx)
