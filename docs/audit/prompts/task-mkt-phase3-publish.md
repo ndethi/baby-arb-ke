@@ -189,3 +189,14 @@ Answers to clarifying questions: graphics = upgrade the current look in-house (o
 - TIKTOK_DRAFTS_ENABLED defaults to false.
 
 **Outcome:** commit below; next: the operator creates the TikTok developer app (their clicks), keys into .env, then `mkt tiktok-login`.
+
+## 2026-11-29 · Claude Code (claude-opus-5-5) · studio as the default
+**Prompt** (verbatim):
+> make the studio template the default and create a parameter like xmas easter other holiday (perhaps even for this you can suggest) where we could add corresponding graphics for holiday/season offers, would respond to an offer/season parameter flag in the message  - put this in its own PR for later for now - could i have chrome run this creation of a developers account
+
+**Decisions:**
+- `Layout.template` defaults to "studio". Layouts are stored with their template, so listings already rendered keep classic; only new listings (no stored layout) get studio. Classic render tests now pin `template="classic"`.
+- Seasonal themes go on their own branch/PR (`task/mkt-seasons`), left open for later.
+- TikTok developer sign-up: Chrome opened to the sign-up page; the email, verification code, password and terms acceptance are the operator's.
+
+**Outcome:** commit below.

@@ -113,9 +113,12 @@ def browser():
         pytest.skip(f"no browser: {exc}")
 
 
+CLASSIC = Layout(template="classic", photo_order=[1, 2, 3])
+
+
 def _render(browser, tmp_path, view, layout=None):
     photos = _photos(tmp_path / "photos")
-    return render_listing(view, photos, layout or Layout(photo_order=[1, 2, 3]),
+    return render_listing(view, photos, layout or CLASSIC,
                           tmp_path / "out", browser=browser)
 
 
@@ -138,14 +141,14 @@ def test_seller_render_clean(browser, tmp_path):
 
 
 def test_hidden_cta_is_reported(browser, tmp_path):
-    layout = Layout(photo_order=[1, 2, 3], toggles={"cta": False})
+    layout = Layout(template="classic", photo_order=[1, 2, 3], toggles={"cta": False})
     result = _render(browser, tmp_path, OWN, layout)
     assert any("call to action" in i for i in result.issues["feed"])
 
 
 def test_missing_photo_raises(browser, tmp_path):
     with pytest.raises(RenderError):
-        render_listing(OWN, {1: tmp_path / "nope.jpg"}, Layout(photo_order=[1]),
+        render_listing(OWN, {1: tmp_path / "nope.jpg"}, Layout(template="classic", photo_order=[1]),
                        tmp_path / "out", browser=browser)
 
 
@@ -186,7 +189,7 @@ def test_details_strip_renders_clean(browser, tmp_path):
 
 def test_details_strip_can_be_hidden_and_drops_long_chips(browser, tmp_path):
     view = ListingView("P-0009", 2000, chips=("x" * 40, "Piano keys"))
-    result = _render(browser, tmp_path, view, Layout(photo_order=[1, 2, 3],
+    result = _render(browser, tmp_path, view, Layout(template="classic", photo_order=[1, 2, 3],
                                                       toggles={"details": False}))
     html = (tmp_path / "out" / "_html" / "feed.html").read_text()
     assert 'data-el="details"' not in html and result.all_issues == []
@@ -250,3 +253,10 @@ def test_classic_writes_no_video_layers(browser, tmp_path):
     result = _render(browser, tmp_path, OWN)
     assert not layer_paths(result.paths["tiktok_1"])[0].exists()
     assert not end_card_path(result.paths["tiktok_1"].parent).exists()
+
+
+def test_new_listings_default_to_studio_and_stored_layouts_keep_theirs():
+    from baby_arb.marketing.render.layout import dump_layout, load_layout
+
+    assert load_layout(None, [1]).template == "studio"
+    assert load_layout(dump_layout(CLASSIC), [1]).template == "classic"

@@ -46,7 +46,7 @@ class Rect(BaseModel):
 class Layout(BaseModel):
     """Everything about a render that is not a listing field."""
 
-    template: Template = "classic"
+    template: Template = "studio"  # new listings; stored layouts keep their own
     photo_order: list[int] = Field(default_factory=list)  # photo numbers, hero first
     sizes: dict[str, int] = Field(default_factory=dict)
     positions: dict[str, Position] = Field(default_factory=lambda: dict(DEFAULT_POSITIONS))
