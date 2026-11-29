@@ -52,3 +52,22 @@ one live test post to be deleted afterwards.)
 - Fixed while testing: listings.live_at/sold_at keep no timezone, so they are stored as UTC.
 
 **Outcome:** feat(marketing) sold commit. Not done: SOLD story via API, seller listings, Reels video.
+
+## 2026-11-29 · Claude Code (claude-opus-5-5) — seller listings
+**Prompt** (verbatim):
+> great lets carry on
+
+**Decisions:**
+- Seller (declutter) path: `#seller 4500 <name> ...` now keeps the name in a `sellers` row
+  (it was parsed and dropped before). Approve waits for the seller's WhatsApp, a yes/no on
+  sharing it with buyers, and our fee with its M-Pesa code (`seller L-0003 0712345678 yes`,
+  `fee L-0003 500 QAB12CD34E`); the preview lists what's missing. Fee amounts are the
+  admin's; nothing is invented.
+- The bot never messages buyers or sellers: `seller L-0003` tells the admin what they may
+  share (number only with consent).
+- Kenya DPA: 30 days after SOLD the tick deletes the seller's name and WhatsApp (row,
+  listing and fee kept); it runs even while /pause is on; `back` cancels it. No seller
+  data in logs or this file.
+- Seller listings now publish like own stock once approved.
+
+**Outcome:** feat(marketing) seller listings commit. Not done: Reels video, SOLD story via API.

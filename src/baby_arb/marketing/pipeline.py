@@ -349,6 +349,10 @@ def intake(
             ref_new_price=parsed.ref_new_price,
             created_by=ctx.actor,
         )
+        if parsed.kind == "seller":
+            from baby_arb.marketing.sellers import create_seller  # sellers imports pipeline
+
+            listing.seller_id = create_seller(ctx.session, parsed.seller_name).id
     listing.layout = dump_layout(Layout(photo_order=list(range(1, len(photos) + 1))))
     listing.is_test = is_test
     ctx.session.add(listing)
@@ -664,6 +668,11 @@ def _preview(ctx: Context, listing: Listing, assets: list[Path], slot_line: str,
                         + ". Approve confirms you checked it.")
     if listing.is_test:
         warnings.insert(0, "TEST drop: not a real listing.")
+    if listing.kind == "seller":
+        from baby_arb.marketing.sellers import missing, needs_line
+
+        if gaps := missing(ctx.session, listing):
+            warnings.append(needs_line(listing.code, gaps))
     return Preview(
         code=listing.code,
         round=listing.round,
@@ -783,6 +792,11 @@ def _check_approvable(ctx: Context, listing: Listing) -> None:
         return
     if listing.price is None:
         raise FlowError(f"{listing.code} has no price.")
+    if listing.kind == "seller":
+        from baby_arb.marketing.sellers import missing, needs_line
+
+        if gaps := missing(ctx.session, listing):
+            raise FlowError(needs_line(listing.code, gaps))
     verdict = latest_verdict(ctx.session, listing.code)
     if verdict is None:
         raise FlowError(f"{listing.code} has not been safety screened.")

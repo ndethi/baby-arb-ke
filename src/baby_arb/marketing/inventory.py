@@ -26,6 +26,7 @@ from sqlmodel import Session, col, select
 from baby_arb.marketing.intake import parse_price
 from baby_arb.marketing.pipeline import Context, FlowError, active_schedule, get_listing
 from baby_arb.marketing.publish import MetaClient, MetaError
+from baby_arb.marketing.sellers import schedule_purge
 from baby_arb.marketing.states import move_listing, move_schedule
 from baby_arb.posting.tables import Listing, Publication, Render, Sale, as_utc
 
@@ -145,6 +146,7 @@ def sold(ctx: Context, code: str, args: str = "") -> InventoryReply:
                 price_source="admin" if price is not None else "listing", channel=channel,
                 status="SOLD", sold_by=ctx.actor, sold_at=ctx.now)
     ctx.session.add(sale)
+    schedule_purge(ctx.session, listing, listing.sold_at)  # seller details: 30 days
     image = _render_sold(ctx, listing)
     ctx.session.commit()
     lines = [f"💰 {listing.code} sold for KES {sale.price:,}"
@@ -219,6 +221,7 @@ def back(ctx: Context, code: str, meta: MetaClient | None = None) -> str:
     to = "LIVE" if listing.live_at is not None else "APPROVED"
     move_listing(ctx.session, listing, to, ctx.actor, "sale fell through")
     listing.sold_at = None
+    schedule_purge(ctx.session, listing, None)
     sale.status = "CANCELLED"
     note = ""
     post = _fb_post(ctx.session, listing.code)

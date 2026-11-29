@@ -206,6 +206,23 @@ def mkt_sold(code: str, args: Annotated[list[str] | None, typer.Argument(
     _show(reply.text + (f"\nSOLD graphic: {reply.image}" if reply.image else ""))
 
 
+@mkt_app.command("seller")
+def mkt_seller(code: str, args: Annotated[list[str] | None, typer.Argument(
+        help="Optional name, phone and yes/no, e.g. 0712345678 yes")] = None) -> None:
+    """Set or show a seller listing's seller (WhatsApp and consent to share it)."""
+    from baby_arb.marketing import sellers
+
+    _show(_run(lambda ctx: sellers.seller_command(ctx, code, " ".join(args or []))))
+
+
+@mkt_app.command("fee")
+def mkt_fee(code: str, amount: str, mpesa_ref: str) -> None:
+    """Record our fee for a seller listing and its M-Pesa code."""
+    from baby_arb.marketing import sellers
+
+    _show(_run(lambda ctx: sellers.fee_command(ctx, code, f"{amount} {mpesa_ref}")))
+
+
 @mkt_app.command("collected")
 def mkt_collected(code: str) -> None:
     """The buyer has the item: close the sale."""

@@ -98,6 +98,8 @@ On a preview: ✅ Approve · ✏️ Edit (plain words) · ❌ Reject · ⏩ Now 
 
 move P-0007 fri 19:00 · skip P-0007 · posted P-0007 · test P-0007 · show P-0007
 sold P-0007 [price] [channel] · collected P-0007 · back P-0007 (sale fell through)
+Seller listings: seller L-0003 0712345678 yes (WhatsApp + may buyers get it) ·
+  fee L-0003 500 QAB12CD34E · seller L-0003 (what to tell a buyer)
 /stock  what's live and sold  /week  this week's slots      /slots  the calendar file
 /pause /resume  scheduled messages      /cancel  drop a pending question
 /ping  check the bot"""

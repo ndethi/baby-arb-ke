@@ -28,6 +28,7 @@ from telegram.ext import Application, ContextTypes
 
 from baby_arb.marketing import inventory as inv
 from baby_arb.marketing import pipeline as pl
+from baby_arb.marketing import sellers
 from baby_arb.marketing.bot.auth import Access
 from baby_arb.marketing.bot.cards import HELP, Album, Out, Text, step_messages
 from baby_arb.marketing.bot.send import telegram_copy
@@ -50,6 +51,7 @@ CODE = r"([PLC]-\d{4})"
 _MOVE = re.compile(rf"^move\s+{CODE}\s+(.+)$", re.IGNORECASE)
 _SIMPLE = re.compile(rf"^(skip|posted|test|show|collected|back)\s+{CODE}$", re.IGNORECASE)
 _SOLD = re.compile(rf"^sold\s+{CODE}\s*(.*)$", re.IGNORECASE)
+_SELLER = re.compile(rf"^(seller|fee)\s+{CODE}\s*(.*)$", re.IGNORECASE)
 _SIMPLE_STEPS: dict[str, Callable[[pl.Context, str], str]] = {
     "skip": pl.skip, "posted": pl.posted, "test": pl.mark_test, "collected": inv.collected,
 }
@@ -249,6 +251,12 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if m := _MOVE.match(text):
         code, when = m.group(1).upper(), m.group(2)
         result: object = await run_flow(deps, actor, lambda ctx: pl.move(ctx, code, when))
+        await _respond(context, deps, chat_id, user.id, result)
+        return
+    if m := _SELLER.match(text):
+        verb, code, args = m.group(1).lower(), m.group(2).upper(), m.group(3)
+        step = sellers.seller_command if verb == "seller" else sellers.fee_command
+        result = await run_flow(deps, actor, lambda ctx: step(ctx, code, args))
         await _respond(context, deps, chat_id, user.id, result)
         return
     if m := _SOLD.match(text):

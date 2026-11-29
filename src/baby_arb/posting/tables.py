@@ -263,3 +263,32 @@ class Sale(SQLModel, table=True):
     fb_marked: bool = False  # SOLD line added to the Facebook caption
     sold_at: datetime = Field(default_factory=utcnow, sa_type=UTCDateTime)
     collected_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+
+
+class Seller(SQLModel, table=True):
+    """A parent selling through us (L-codes). Personal details are purged 30 days
+    after the sale (Kenya DPA 2019, ENGINE_SPEC section 2); the row stays."""
+
+    __tablename__ = "sellers"
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str | None = None
+    whatsapp: str | None = None  # +2547XXXXXXXX
+    consent_share: bool | None = None  # may buyers get the WhatsApp? None: not asked yet
+    created_at: datetime = Field(default_factory=utcnow, sa_type=UTCDateTime)
+    purge_after: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    purged_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+
+
+class SellerFee(SQLModel, table=True):
+    """Our listing fee for a seller listing, paid by M-Pesa."""
+
+    __tablename__ = "seller_fees"
+
+    id: int | None = Field(default=None, primary_key=True)
+    listing_code: str = Field(foreign_key="listings.code", index=True)
+    seller_id: int | None = Field(default=None, foreign_key="sellers.id")
+    fee: int  # whole KES, as the admin typed it
+    mpesa_ref: str = Field(max_length=12)
+    recorded_by: str
+    paid_at: datetime = Field(default_factory=utcnow, sa_type=UTCDateTime)

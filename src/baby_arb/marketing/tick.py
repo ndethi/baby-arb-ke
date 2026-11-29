@@ -245,12 +245,14 @@ def tick(session: Session, cfg: CalendarConfig, notifier: Notifier, ops_chat_id:
          assets_dir: Path = Path("assets")) -> list[str]:
     """Run one calendar tick. Returns what happened (empty when nothing did).
 
-    With `meta` (publishing switched on), due own-stock and content posts are
-    published; test listings and seller listings still get the reminder.
+    With `meta` (publishing switched on), due posts are published; test listings
+    still get the reminder. Seller details due for deletion are purged first.
     """
+    from baby_arb.marketing.sellers import purge_due
+
+    done: list[str] = purge_due(session, now)  # legal deadline: runs even when paused
     if is_paused(session):
-        return []
-    done: list[str] = []
+        return done
     due = session.exec(
         select(ScheduleRow).where(
             ScheduleRow.status == "QUEUED",
@@ -260,8 +262,7 @@ def tick(session: Session, cfg: CalendarConfig, notifier: Notifier, ops_chat_id:
     ).all()
     for row in due:
         listing = session.get(Listing, row.listing_code)
-        if (meta is not None and listing is not None and not listing.is_test
-                and listing.kind != "seller"):
+        if meta is not None and listing is not None and not listing.is_test:
             done.append(_publish(session, cfg, notifier, ops_chat_id, row, now, meta,
                                  assets_dir))
         else:
