@@ -18,10 +18,12 @@ LISTING_TRANSITIONS: dict[str, frozenset[str]] = {
     "PREVIEW": frozenset({"EDITING", "APPROVED", "REJECTED", "PREVIEW"}),
     # An edit that changes what the item is re-runs the safety screen.
     "EDITING": frozenset({"PREVIEW", "REJECTED", "BLOCKED"}),
-    "APPROVED": frozenset({"APPROVED", "SCHEDULED"}),
-    "SCHEDULED": frozenset({"SCHEDULED", "LIVE", "APPROVED"}),
+    # Sold from a DM before its slot: SOLD straight from APPROVED or SCHEDULED.
+    "APPROVED": frozenset({"APPROVED", "SCHEDULED", "SOLD"}),
+    "SCHEDULED": frozenset({"SCHEDULED", "LIVE", "APPROVED", "SOLD"}),
     "LIVE": frozenset({"SOLD", "ARCHIVED"}),
-    "SOLD": frozenset({"COLLECTED", "LIVE"}),
+    # back: LIVE again, or APPROVED (no slot) if it was sold before it ever went live.
+    "SOLD": frozenset({"COLLECTED", "LIVE", "APPROVED"}),
     "COLLECTED": frozenset({"ARCHIVED"}),
     "BLOCKED": frozenset(),
     "REJECTED": frozenset(),

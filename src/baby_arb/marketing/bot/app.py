@@ -117,6 +117,7 @@ def build_application(
     app.add_handler(CommandHandler("help", help_command, filters=only_admins))
     app.add_handler(CommandHandler("week", h.week_command, filters=only_admins))
     app.add_handler(CommandHandler("slots", h.slots_command, filters=only_admins))
+    app.add_handler(CommandHandler("stock", h.stock_command, filters=only_admins))
     app.add_handler(CommandHandler("post", h.post_command, filters=only_admins))
     app.add_handler(CommandHandler("cancel", h.cancel_command, filters=only_admins))
     app.add_handler(CommandHandler(["pause", "resume"], h.pause_command, filters=only_admins))

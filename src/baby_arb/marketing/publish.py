@@ -145,6 +145,10 @@ class MetaClient:
         link = self.call("GET", media_id, {"fields": "permalink"}).get("permalink")
         return media_id, link
 
+    def edit_facebook_caption(self, post_id: str, message: str) -> None:
+        """Replace a Page post's text (Instagram's API can't edit captions)."""
+        self.call("POST", post_id, {"message": message}, as_page=True)
+
     def delete(self, object_id: str, platform: str) -> None:
         """Delete a Page post or Instagram media (used to clean up test posts)."""
         self.call("DELETE", object_id, as_page=platform == "facebook")

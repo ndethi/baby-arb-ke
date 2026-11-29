@@ -196,6 +196,45 @@ def mkt_unpublish(code: str) -> None:
     _show(_run(go))
 
 
+@mkt_app.command("sold")
+def mkt_sold(code: str, args: Annotated[list[str] | None, typer.Argument(
+        help="Optional price and channel, e.g. 1800 whatsapp")] = None) -> None:
+    """Mark a listing sold (records the sale and makes the SOLD graphic)."""
+    from baby_arb.marketing import inventory as inv
+
+    reply = _run(lambda ctx: inv.sold(ctx, code, " ".join(args or [])))
+    _show(reply.text + (f"\nSOLD graphic: {reply.image}" if reply.image else ""))
+
+
+@mkt_app.command("collected")
+def mkt_collected(code: str) -> None:
+    """The buyer has the item: close the sale."""
+    from baby_arb.marketing import inventory as inv
+
+    _show(_run(lambda ctx: inv.collected(ctx, code)))
+
+
+@mkt_app.command("back")
+def mkt_back(code: str) -> None:
+    """The sale fell through: back on sale (Facebook caption restored)."""
+    from baby_arb.marketing import inventory as inv
+    from baby_arb.marketing.publish import make_meta
+
+    meta = make_meta(get_settings())
+    _show(_run(lambda ctx: inv.back(ctx, code, meta)))
+
+
+@mkt_app.command("stock")
+def mkt_stock() -> None:
+    """Live listings with days since posting, and sold awaiting collection."""
+    from baby_arb.marketing import inventory as inv
+    from baby_arb.posting.tables import utcnow
+    from baby_arb.storage.db import get_engine
+
+    with Session(get_engine(get_settings().database_url)) as session:
+        console.print(inv.stock(session, utcnow()), emoji=False)
+
+
 @mkt_app.command("render")
 def mkt_render(code: str) -> None:
     """Render the next round of a listing in preview."""

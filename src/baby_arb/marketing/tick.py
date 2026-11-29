@@ -30,7 +30,7 @@ from sqlmodel import Session, col, select
 from baby_arb.marketing.calendar import CalendarConfig, format_week, week_view
 from baby_arb.marketing.states import move_listing, move_schedule
 from baby_arb.posting.store import get_flag, is_paused, set_flag
-from baby_arb.posting.tables import Listing, Render, ScheduleRow, as_utc, utcnow
+from baby_arb.posting.tables import Listing, Render, ScheduleRow, as_utc
 
 if TYPE_CHECKING:
     from baby_arb.marketing.publish import MetaClient
@@ -139,7 +139,7 @@ def _publish(session: Session, cfg: CalendarConfig, notifier: Notifier, chat: in
     move_schedule(session, row, "POSTED", "system", "published")
     row.posted_at = now
     move_listing(session, listing, "LIVE", "system", "published")
-    listing.live_at = utcnow()
+    listing.live_at = as_utc(now)  # listings columns keep no timezone: store UTC
     session.commit()
     manual = _assets(session, listing, skip=frozenset({"feed"}))  # feed is already live
     if manual:
@@ -148,7 +148,8 @@ def _publish(session: Session, cfg: CalendarConfig, notifier: Notifier, chat: in
         notifier.send_message(chat, f"TikTok caption ({listing.code}):\n\n"
                               f"{listing.caption_tiktok}")
     notifier.send_message(chat, f"📣 {listing.code} is live.\n" + "\n".join(lines)
-                          + "\nStory and TikTok are above to post by hand.")
+                          + "\nStory and TikTok are above to post by hand.",
+                          reply_markup=buttons([("💰 Sold", f"a:sold:{listing.code}")]))
     return f"published {listing.code}"
 
 

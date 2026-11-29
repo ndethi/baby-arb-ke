@@ -29,3 +29,26 @@ one live test post to be deleted afterwards.)
   went live, then the Facebook post was deleted; the Instagram one is left for the operator.
 
 **Outcome:** feat(marketing) publishing commit. Not done: sold/stock, seller listings, Reels video.
+
+## 2026-11-29 · Claude Code (claude-opus-5-5) — sold and stock
+**Prompt** (verbatim):
+> deleted the IG post, enable publishing and start on sold
+
+**Decisions:**
+- Publishing switched on in the operator's .env (META_PUBLISH_ENABLED=true; not in the repo).
+  The deleted Instagram test post was marked DELETED in publications.
+- `sold P-0007 [price] [channel]` / 💰 Sold button (now on the "is live" message): a `sales`
+  row with the admin's price, else the listed price (said in the reply; never invented).
+  The listing's own price is never changed. A second `sold` on a sold item corrects the
+  sale. No buyer details stored.
+- Sold before its slot (from a DM) is allowed from APPROVED/SCHEDULED; the slot is skipped,
+  and `back` returns it to APPROVED with no slot. Otherwise `back` returns it to LIVE.
+- SOLD graphic: Pillow over the latest feed render (dimmed, red SOLD band, the
+  "DM to buy" bar covered with a shop line). Pillow rather than the HTML renderer keeps
+  goldens untouched; sent for a story.
+- Facebook: one tap prefixes "SOLD · " to the Page post through the API; `back` restores
+  it. Instagram's API can't edit captions, so the bot says to do it by hand.
+- `/stock`: live with days since posting, sold awaiting collection, queued. Test drops excluded.
+- Fixed while testing: listings.live_at/sold_at keep no timezone, so they are stored as UTC.
+
+**Outcome:** feat(marketing) sold commit. Not done: SOLD story via API, seller listings, Reels video.

@@ -26,6 +26,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
 from telegram.error import NetworkError
 from telegram.ext import Application, ContextTypes
 
+from baby_arb.marketing import inventory as inv
 from baby_arb.marketing import pipeline as pl
 from baby_arb.marketing.bot.auth import Access
 from baby_arb.marketing.bot.cards import HELP, Album, Out, Text, step_messages
@@ -47,9 +48,10 @@ ALBUM_WAIT_SECONDS = 2.0
 TICK_SECONDS = 300
 CODE = r"([PLC]-\d{4})"
 _MOVE = re.compile(rf"^move\s+{CODE}\s+(.+)$", re.IGNORECASE)
-_SIMPLE = re.compile(rf"^(skip|posted|test|show)\s+{CODE}$", re.IGNORECASE)
+_SIMPLE = re.compile(rf"^(skip|posted|test|show|collected|back)\s+{CODE}$", re.IGNORECASE)
+_SOLD = re.compile(rf"^sold\s+{CODE}\s*(.*)$", re.IGNORECASE)
 _SIMPLE_STEPS: dict[str, Callable[[pl.Context, str], str]] = {
-    "skip": pl.skip, "posted": pl.posted, "test": pl.mark_test,
+    "skip": pl.skip, "posted": pl.posted, "test": pl.mark_test, "collected": inv.collected,
 }
 
 
@@ -165,6 +167,10 @@ async def _respond(context: ContextTypes.DEFAULT_TYPE, deps: BotDeps, chat_id: i
     if isinstance(result, str):
         await send_outs(context, chat_id, [Text(result)])
         return
+    if isinstance(result, inv.InventoryReply):
+        outs: list[Out] = [Album([result.image], caption="SOLD")] if result.image else []
+        await send_outs(context, chat_id, [*outs, Text(result.text, result.buttons)])
+        return
     if isinstance(result, pl.Need) and result.what in {"price", "title"}:
         _set_await(deps, chat_id, user_id, result.what, result.code)
     elif isinstance(result, pl.Question):
@@ -245,10 +251,17 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         result: object = await run_flow(deps, actor, lambda ctx: pl.move(ctx, code, when))
         await _respond(context, deps, chat_id, user.id, result)
         return
+    if m := _SOLD.match(text):
+        code, args = m.group(1).upper(), m.group(2)
+        result = await run_flow(deps, actor, lambda ctx: inv.sold(ctx, code, args))
+        await _respond(context, deps, chat_id, user.id, result)
+        return
     if m := _SIMPLE.match(text):
         verb, code = m.group(1).lower(), m.group(2).upper()
         if verb == "show":
             result = await run_flow(deps, actor, lambda ctx: pl.show(ctx, code))
+        elif verb == "back":
+            result = await run_flow(deps, actor, lambda ctx: inv.back(ctx, code, deps.meta))
         else:
             fn = _SIMPLE_STEPS[verb]
             result = await run_flow(deps, actor, lambda ctx: fn(ctx, code))
@@ -328,6 +341,15 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         result = await run_flow(deps, actor, lambda ctx: pl.use_price_ref(ctx, code))
     elif action == "reslot":
         result = await run_flow(deps, actor, lambda ctx: pl.reslot(ctx, code))
+    elif action == "sold":
+        result = await run_flow(deps, actor, lambda ctx: inv.sold(ctx, code))
+    elif action == "soldfb":
+        result = await run_flow(deps, actor,
+                                lambda ctx: inv.mark_facebook_sold(ctx, deps.meta, code))
+    elif action == "collected":
+        result = await run_flow(deps, actor, lambda ctx: inv.collected(ctx, code))
+    elif action == "back":
+        result = await run_flow(deps, actor, lambda ctx: inv.back(ctx, code, deps.meta))
     else:
         return
     await _respond(context, deps, chat_id, uid, result)
@@ -391,6 +413,19 @@ async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
     _set_await(deps_of(context), msg.chat_id, user.id, None)
     await msg.reply_text("Cancelled.")
+
+
+async def stock_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/stock: live listings with days since posting, and sold awaiting collection."""
+    if update.effective_message is None:
+        return
+    deps = deps_of(context)
+
+    def build() -> str:
+        with Session(deps.engine) as session:
+            return inv.stock(session, utcnow())
+
+    await update.effective_message.reply_text(await asyncio.to_thread(build))
 
 
 async def pause_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

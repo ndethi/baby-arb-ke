@@ -246,3 +246,20 @@ class Publication(SQLModel, table=True):
     status: str = Field(max_length=10)  # LIVE | FAILED | DELETED
     error: str | None = None
     published_at: datetime = Field(default_factory=utcnow, sa_type=UTCDateTime)
+
+
+class Sale(SQLModel, table=True):
+    """One sale of a listing (ENGINE_SPEC section 7). No buyer details are stored."""
+
+    __tablename__ = "sales"
+
+    id: int | None = Field(default=None, primary_key=True)
+    listing_code: str = Field(foreign_key="listings.code", index=True)
+    price: int  # whole KES: the admin's figure, else the listed price
+    price_source: str = Field(max_length=8)  # admin | listing
+    channel: str | None = None  # e.g. instagram, whatsapp, walk-in
+    status: str = Field(max_length=10)  # SOLD | COLLECTED | CANCELLED
+    sold_by: str
+    fb_marked: bool = False  # SOLD line added to the Facebook caption
+    sold_at: datetime = Field(default_factory=utcnow, sa_type=UTCDateTime)
+    collected_at: datetime | None = Field(default=None, sa_type=UTCDateTime)

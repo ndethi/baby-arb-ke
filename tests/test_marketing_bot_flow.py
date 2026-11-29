@@ -194,7 +194,8 @@ def test_application_wires_phase1_handlers():
                         telegram_ops_chat_id=OPS, _env_file=None)
     app = build_application(settings, tick_enabled=False)
     commands = {c for hd in app.handlers[0] for c in getattr(hd, "commands", ())}
-    assert {"ping", "help", "week", "slots", "post", "cancel", "pause", "resume"} <= commands
+    assert {"ping", "help", "week", "slots", "post", "cancel", "pause", "resume",
+            "stock"} <= commands
     assert app.bot_data["deps"].tick_enabled is False
 
 
@@ -291,3 +292,29 @@ def test_telegram_copy_is_a_smaller_jpeg(tmp_path):
     assert jpg.name == "feed_4x5.tg.jpg" and Image.open(jpg).format == "JPEG"
     assert jpg.stat().st_size < png.stat().st_size
     assert telegram_copy(jpg) == jpg
+
+
+async def test_sold_collected_back_and_stock_from_chat(deps):
+    ctx = _context(deps)
+    await _album(ctx)
+    await h.on_text(_msg("Graco Modes stroller"), ctx)
+    await h.on_button(_press("a:approve:P-0001"), ctx)
+    await h.on_text(_msg("posted P-0001"), ctx)
+
+    await h.on_text(_msg("sold P-0001 1800 whatsapp"), ctx)
+    text, markup = ctx.bot.messages[-1][1], ctx.bot.messages[-1][2]
+    assert text.startswith("💰 P-0001 sold for KES 1,800 via whatsapp")
+    datas = [b.callback_data for row in markup.inline_keyboard for b in row]
+    assert datas == ["a:collected:P-0001", "a:back:P-0001"]  # no Facebook post to mark
+    assert ctx.bot.photos == [OPS]  # the SOLD graphic
+
+    stock = _msg("/stock")
+    await h.stock_command(stock, ctx)
+    assert "Sold, awaiting collection (1)" in stock.effective_message.reply_text.call_args[0][0]
+
+    await h.on_button(_press("a:back:P-0001"), ctx)
+    assert "back on sale, live again" in ctx.bot.messages[-1][1]
+    await h.on_button(_press("a:sold:P-0001"), ctx)
+    assert "That's the listed price" in ctx.bot.messages[-1][1]
+    await h.on_text(_msg("collected p-0001"), ctx)
+    assert "Sale closed at KES 2,000" in ctx.bot.messages[-1][1]
