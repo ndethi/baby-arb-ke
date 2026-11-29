@@ -160,3 +160,18 @@ one live test post to be deleted afterwards.)
   without its model number.
 
 **Outcome:** feat(marketing) commit.
+
+## 2026-11-29 · Claude Code (claude-opus-5-5) · studio graphics and layered Reel
+**Prompt** (verbatim):
+> replied 5000, and now actually posts to facebook and instagram, gives me back a reel to put on tiktok, do we know that approve packs the post to go on the schedule as it should , or how have we implemented the schedule, the graphics on top of the photo are okay but alittle bland, anyway to layer ontop of the pipeline something like canva, etc, and the video too, some effects , graphics etc with our current pipeline and could we also autopost to tiktok? ask me clarifying questions
+
+Answers to clarifying questions: graphics = upgrade the current look in-house (operator reviews first); video = upgrade our own ffmpeg video; TikTok = upload to inbox as a draft; TikTok is a Business account with no developer account yet.
+
+**Decisions:**
+- Schedule checked in the DB: approve proposed P-0005 into the Thu 3 Dec 19:00 drop special; "Now" moved it (moved_from kept) and the 5-minute tick published it. No change needed.
+- Canva Autofill needs Canva Enterprise; template SaaS (Placid/Bannerbear, Creatomate/Shotstack) rejected by the operator in favour of in-house.
+- New "studio" template (template version 3) beside classic/bold, opt-in until the operator approves it as the default: full-bleed feed with scrims; story/TikTok show the whole photo on a card over a blurred copy (no cropping); logo, title, ticked fact chips, yellow price tag, CTA pill. Photos are never altered; price text is the admin's price. Title added to the creative checks.
+- Reel: studio frames also render as layers (photo / fixed chrome / text). Photo zooms, chrome holds still, text slides up after each transition, shots push in from the right, and an end card closes the video. Classic stills still work as before.
+- TikTok research (developers.tiktok.com): inbox upload needs the video.upload scope approved; HTTPS redirect URI; 2 h access tokens, rotating 180-day refresh tokens; at most 5 pending drafts per 24 h; content-sharing guidelines say no brand logo/watermark/promotional text on content shared via the API. Not built yet: needs the developer app and an operator decision on a TikTok-clean video variant.
+
+**Outcome:** commit below; TikTok inbox integration left for the next step.

@@ -206,6 +206,7 @@ def _view(listing: Listing) -> ListingView:
         seller=listing.kind == "seller",
         content=listing.kind == "content",
         chips=image_chips(listing) if listing.kind != "content" else (),
+        title=listing.title,
     )
 
 
@@ -1122,6 +1123,7 @@ def make_reel(ctx: Context, code: str) -> Path:
 def reel_for(session: Session, listing: Listing, assets_dir: Path) -> Path:
     """make_reel without a Context (the calendar tick uses it)."""
     from baby_arb.marketing.render.reel import render_reel
+    from baby_arb.marketing.render.static import end_card_path, layer_paths
 
     rows = session.exec(select(Render).where(
         Render.listing_code == listing.code, Render.round == listing.round)).all()
@@ -1132,7 +1134,15 @@ def reel_for(session: Session, listing: Listing, assets_dir: Path) -> Path:
                     key=lambda r: int(r.asset.split("_")[1]))
     if not stills:
         raise FlowError(f"{listing.code} has no TikTok frames to make a Reel from.")
-    out = render_reel([Path(r.path) for r in stills],
+    shots: list[Path | tuple[Path, Path, Path]] = []
+    for r in stills:
+        layers = layer_paths(Path(r.path))
+        # Studio frames have layers (text slides in over a zooming photo).
+        shots.append(layers if all(p.is_file() for p in layers) else Path(r.path))
+    end = end_card_path(Path(stills[0].path).parent)
+    if end.is_file():
+        shots.append(end)
+    out = render_reel(shots,
                       assets_dir / "ready" / listing.code / f"r{listing.round}" / "reel.mp4")
     session.add(Render(listing_code=listing.code, round=listing.round, asset="reel",
                        path=str(out), template_version=stills[0].template_version))

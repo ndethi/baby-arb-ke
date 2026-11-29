@@ -39,6 +39,7 @@ PHRASINGS: list[tuple[str, list[tuple[str, str | None, object]]]] = [
     ("title Graco FastAction Fold stroller", [
         ("set_field", "title", "Graco FastAction Fold stroller")]),
     ("use the bold template", [("set_template", None, "bold")]),
+    ("switch to the studio look", [("set_template", None, "studio")]),
     ("switch to classic style", [("set_template", None, "classic")]),
     ("crop photo 2 to the top", [("crop", "2", "top")]),
     ("photo 1 focus left", [("crop", "1", "left")]),

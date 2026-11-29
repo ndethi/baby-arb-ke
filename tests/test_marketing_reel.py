@@ -1,4 +1,4 @@
-"""Reel video: timing, crossfade alignment, a real (low frame rate) encode, and publishing."""
+"""Reel video: timing, zoom alignment, layers and slides, a real (low frame rate) encode, and publishing."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def _stills(colours):
     return [Image.new("RGB", (rl.W, rl.H), c) for c in colours]
 
 
-def test_frame_count_and_zoom_meets_at_each_crossfade():
+def test_frame_count_and_zoom_meets_at_each_transition():
     stills = _stills([(200, 0, 0), (0, 200, 0)])
     out = list(rl.frames(stills, fps=4))
     seg, fade = round(rl.segment_seconds(2) * 4), round(rl.FADE * 4)
@@ -43,6 +43,55 @@ def test_frame_count_and_zoom_meets_at_each_crossfade():
     edge.paste((255, 255, 255), (0, 0, 40, 40))
     end_in, start_out = rl._zoomed(edge, 1.0, True), rl._zoomed(edge, 0.0, False)
     assert sum(ImageStat.Stat(ImageChops.difference(end_in, start_out)).mean) == 0
+
+
+def _rgba(box, colour=(255, 255, 255, 255)):
+    im = Image.new("RGBA", (rl.W, rl.H), (0, 0, 0, 0))
+    im.paste(colour, box)
+    return im
+
+
+def test_text_layer_rises_and_fades_in_then_holds():
+    text = _rgba((100, 1500, 600, 1600))
+    start, mid, done = (rl.text_at(text, t) for t in (0.0, rl.TEXT_IN / 2, rl.TEXT_IN))
+    assert start.getchannel("A").getbbox() is None  # invisible at the start
+    box = mid.getchannel("A").getbbox()
+    assert box is not None and box[1] > 1500  # still below its place, rising
+    assert max(mid.getchannel("A").getdata()) < 255
+    assert done is text
+
+
+def test_chrome_holds_still_while_shots_slide_and_fades_into_end_card():
+    chrome = _rgba((40, 40, 300, 100), (255, 255, 0, 255))
+    a = rl.Shot(Image.new("RGB", (rl.W, rl.H), (200, 0, 0)), chrome, _rgba((0, 1400, 500, 1500)))
+    b = rl.Shot(Image.new("RGB", (rl.W, rl.H), (0, 0, 200)), chrome, _rgba((0, 1400, 500, 1500)))
+    end = rl.Shot(Image.new("RGB", (rl.W, rl.H), (0, 200, 0)))
+    out = list(rl.frames([a, b, end], fps=4))
+    seg, fade = round(rl.segment_seconds(3) * 4), round(rl.FADE * 4)
+    assert len(out) == 3 * seg - 2 * fade
+    mid_slide = out[seg - 1]  # last frame of shot a: b is halfway in
+    assert mid_slide.getpixel((100, 70)) == (255, 255, 0)  # chrome unmoved
+    assert mid_slide.getpixel((rl.W - 5, 960)) == (0, 0, 200)  # b entering from the right
+    assert out[seg].getpixel((100, 1450))[0] < 50  # b's text waits for the slide to end
+    last_into_end = out[2 * seg - fade - 1]
+    assert last_into_end.getpixel((100, 70)) != (255, 255, 0)  # chrome fading out
+    assert out[-1].getpixel((100, 70)) == (0, 200, 0)  # end card has no chrome
+
+
+def test_layered_encode(tmp_path):
+    shots = []
+    for i, colour in enumerate([(200, 80, 80), (80, 200, 80)]):
+        base, chrome, text = (tmp_path / f"{i}_{n}.png" for n in ("base", "chrome", "text"))
+        Image.new("RGB", (270, 480), colour).save(base)
+        Image.new("RGBA", (270, 480), (0, 0, 0, 0)).save(chrome)
+        Image.new("RGBA", (270, 480), (255, 255, 255, 128)).save(text)
+        shots.append((base, chrome, text))
+    end = tmp_path / "end.png"
+    Image.new("RGB", (270, 480), (0, 0, 0)).save(end)
+    out = rl.render_reel([*shots, end], tmp_path / "reel.mp4", fps=2)
+    info = subprocess.run([rl.ffmpeg_exe(), "-i", str(out)], capture_output=True,
+                          text=True).stderr
+    assert "Video: h264" in info and "1080x1920" in info
 
 
 def test_real_encode_has_video_and_silent_audio(tmp_path):
@@ -131,7 +180,8 @@ def stub_reel(monkeypatch):
     calls = []
 
     def fake(stills, out, fps=rl.FPS):
-        calls.append([Path(p).name for p in stills])
+        calls.append([tuple(Path(x).name for x in p) if isinstance(p, tuple) else Path(p).name
+                      for p in stills])
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(b"mp4")
         return out
@@ -153,6 +203,22 @@ def test_tick_publishes_reel_and_sends_mp4_for_tiktok(db_engine, tmp_path, stub_
         assert "Instagram Reel: https://instagram.com/reel/rl1" in last
         assert s.get(Listing, code).status == "LIVE"
         assert s.exec(select(Render).where(Render.asset == "reel")).one()
+
+
+def test_reel_uses_studio_layers_and_end_card(db_engine, tmp_path, stub_reel):
+    from baby_arb.marketing import pipeline as pl
+    from baby_arb.marketing.render.static import end_card_path, layer_paths
+
+    with Session(db_engine) as s:
+        code = _approved(s, tmp_path, WED)
+        frame = Path(s.exec(select(Render).where(Render.listing_code == code,
+                                                 Render.asset == "tiktok_1")).one().path)
+        for layer in layer_paths(frame):
+            Image.new("RGBA", (10, 10)).save(layer)
+        Image.new("RGB", (10, 10)).save(end_card_path(frame.parent))
+        pl.reel_for(s, s.get(Listing, code), tmp_path / "a")
+        assert stub_reel == [[("tiktok_1_base.png", "tiktok_1_chrome.png", "tiktok_1_text.png"),
+                              "end.png"]]
 
 
 def test_failed_reel_still_goes_live(db_engine, tmp_path, stub_reel):
