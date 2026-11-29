@@ -229,3 +229,20 @@ class EditEvent(SQLModel, table=True):
     after: str | None = None
     parsed_by: str = Field(max_length=8)  # rules | model | admin
     at: datetime = Field(default_factory=utcnow)
+
+
+class Publication(SQLModel, table=True):
+    """One post on one platform (ENGINE_SPEC section 7, Phase 3)."""
+
+    __tablename__ = "publications"
+
+    id: int | None = Field(default=None, primary_key=True)
+    listing_code: str = Field(foreign_key="listings.code", index=True)
+    schedule_id: int | None = Field(default=None, foreign_key="schedule.id")
+    platform: str = Field(max_length=16)  # instagram | facebook
+    kind: str = Field(max_length=16)  # feed | story | reel | tiktok-manual
+    post_id: str | None = None
+    url: str | None = None
+    status: str = Field(max_length=10)  # LIVE | FAILED | DELETED
+    error: str | None = None
+    published_at: datetime = Field(default_factory=utcnow, sa_type=UTCDateTime)

@@ -1,8 +1,11 @@
 """`baby-arb mkt cal tick`: the every-5-minutes calendar job (ENGINE_SPEC section 4).
 
 One run:
-1. Slot reminders (Phases 1-2): each QUEUED post whose slot time has come gets
-   its files and captions sent to the ops chat, once (`reminded_at`).
+1. Due slots: each QUEUED post whose slot time has come is handled once
+   (`reminded_at`). With a publisher (Phase 3, META_PUBLISH_ENABLED) it goes to
+   Instagram and the Page, the listing goes LIVE and the bot replies with links;
+   the story and TikTok files follow for posting by hand. Test listings, a
+   failed platform, or no publisher fall back to the Phase 1 reminder.
 2. MISSED: a post not marked posted within 2 hours of its reminder becomes MISSED
    and the bot asks whether to re-slot it.
 3. Scheduled messages, each at most once per day (bot_state keys):
@@ -20,14 +23,17 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlmodel import Session, col, select
 
 from baby_arb.marketing.calendar import CalendarConfig, format_week, week_view
-from baby_arb.marketing.states import move_schedule
+from baby_arb.marketing.states import move_listing, move_schedule
 from baby_arb.posting.store import get_flag, is_paused, set_flag
-from baby_arb.posting.tables import Listing, Render, ScheduleRow, as_utc
+from baby_arb.posting.tables import Listing, Render, ScheduleRow, as_utc, utcnow
+
+if TYPE_CHECKING:
+    from baby_arb.marketing.publish import MetaClient
 
 MISSED_AFTER = timedelta(hours=2)
 ALBUM_LIMIT = 10
@@ -72,12 +78,13 @@ def buttons(*rows: list[tuple[str, str]]) -> dict[str, Any]:
                                 for row in rows]}
 
 
-def _assets(session: Session, listing: Listing) -> list[Path]:
+def _assets(session: Session, listing: Listing, skip: frozenset[str] = frozenset()) -> list[Path]:
     rows = session.exec(
         select(Render).where(Render.listing_code == listing.code, Render.round == listing.round)
         .order_by(col(Render.id))
     ).all()
-    return [Path(r.path) for r in rows if Path(r.path).is_file()][:ALBUM_LIMIT]
+    return [Path(r.path) for r in rows
+            if r.asset not in skip and Path(r.path).is_file()][:ALBUM_LIMIT]
 
 
 def _remind(session: Session, cfg: CalendarConfig, notifier: Notifier, chat: int,
@@ -105,6 +112,44 @@ def _remind(session: Session, cfg: CalendarConfig, notifier: Notifier, chat: int
     session.add(row)
     session.commit()
     return f"reminded {listing.code}"
+
+
+def _publish(session: Session, cfg: CalendarConfig, notifier: Notifier, chat: int,
+             row: ScheduleRow, now: datetime, meta: MetaClient, assets_dir: Path) -> str:
+    """Publish a due slot; on any failure send the files for manual posting."""
+    from baby_arb.marketing.publish import publish_listing
+
+    listing = session.get(Listing, row.listing_code)
+    if listing is None:  # pragma: no cover - FK guarantees it
+        return f"{row.listing_code}: listing missing"
+    row.reminded_at = now  # claim the slot first: a second tick never double-posts
+    session.add(row)
+    session.commit()
+    result = publish_listing(session, meta, listing, row,
+                             assets_dir / "ready" / listing.code / "publish")
+    lines = [f"{p.platform.title()}: {p.url or p.post_id}" for p in result.live]
+    if result.failed:
+        _remind(session, cfg, notifier, chat, row, now)
+        failed = ", ".join(f"{k} ({v})" for k, v in result.failed.items())
+        done = "\n".join(lines)
+        notifier.send_message(chat, f"⚠️ {listing.code}: couldn't publish to {failed}. "
+                              "The files are above to post by hand."
+                              + (f"\nAlready live:\n{done}" if lines else ""))
+        return f"publish failed {listing.code}"
+    move_schedule(session, row, "POSTED", "system", "published")
+    row.posted_at = now
+    move_listing(session, listing, "LIVE", "system", "published")
+    listing.live_at = utcnow()
+    session.commit()
+    manual = _assets(session, listing, skip=frozenset({"feed"}))  # feed is already live
+    if manual:
+        notifier.send_media_group(chat, manual, caption=f"{listing.code} · story + TikTok")
+    if listing.caption_tiktok:
+        notifier.send_message(chat, f"TikTok caption ({listing.code}):\n\n"
+                              f"{listing.caption_tiktok}")
+    notifier.send_message(chat, f"📣 {listing.code} is live.\n" + "\n".join(lines)
+                          + "\nStory and TikTok are above to post by hand.")
+    return f"published {listing.code}"
 
 
 def _miss(session: Session, notifier: Notifier, chat: int, row: ScheduleRow) -> str:
@@ -195,8 +240,13 @@ def _digests(session: Session, cfg: CalendarConfig, notifier: Notifier, chat: in
 
 
 def tick(session: Session, cfg: CalendarConfig, notifier: Notifier, ops_chat_id: int,
-         now: datetime) -> list[str]:
-    """Run one calendar tick. Returns what happened (empty when nothing did)."""
+         now: datetime, meta: MetaClient | None = None,
+         assets_dir: Path = Path("assets")) -> list[str]:
+    """Run one calendar tick. Returns what happened (empty when nothing did).
+
+    With `meta` (publishing switched on), due own-stock and content posts are
+    published; test listings and seller listings still get the reminder.
+    """
     if is_paused(session):
         return []
     done: list[str] = []
@@ -208,7 +258,13 @@ def tick(session: Session, cfg: CalendarConfig, notifier: Notifier, ops_chat_id:
         ).order_by(col(ScheduleRow.slot_at))
     ).all()
     for row in due:
-        done.append(_remind(session, cfg, notifier, ops_chat_id, row, now))
+        listing = session.get(Listing, row.listing_code)
+        if (meta is not None and listing is not None and not listing.is_test
+                and listing.kind != "seller"):
+            done.append(_publish(session, cfg, notifier, ops_chat_id, row, now, meta,
+                                 assets_dir))
+        else:
+            done.append(_remind(session, cfg, notifier, ops_chat_id, row, now))
     late = session.exec(
         select(ScheduleRow).where(
             ScheduleRow.status == "QUEUED",

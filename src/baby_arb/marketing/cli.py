@@ -131,6 +131,71 @@ def mkt_test(code: str) -> None:
     _show(_run(lambda ctx: pl.mark_test(ctx, code)))
 
 
+@mkt_app.command("publish")
+def mkt_publish(
+    code: str,
+    allow_test: Annotated[bool, typer.Option(help="Also publish a test listing")] = False,
+) -> None:
+    """Publish a rendered listing to Instagram and the Page right now (outside the calendar).
+
+    For checks and one-offs: it does not change the listing's status. In normal use
+    approve with ⏩ Now and let the calendar tick publish.
+    """
+    from baby_arb.marketing import pipeline as pl
+    from baby_arb.marketing.publish import make_meta, publish_listing
+
+    meta = make_meta(get_settings())
+    if meta is None:
+        console.print("Publishing is off: set META_PUBLISH_ENABLED=true and the META_* values.")
+        raise typer.Exit(code=1)
+
+    def go(ctx: Any) -> str:
+        listing = pl.get_listing(ctx.session, code)
+        if listing.is_test and not allow_test:
+            raise pl.FlowError(f"{listing.code} is a test listing; add --allow-test.")
+        if listing.status in {"BLOCKED", "REJECTED", "INTAKE", "SCREENED"}:
+            raise pl.FlowError(f"{listing.code} is {listing.status}; nothing to publish.")
+        result = publish_listing(ctx.session, meta, listing, None,
+                                 ctx.assets_dir / "ready" / listing.code / "publish")
+        lines = [f"{p.platform}: {p.url or p.post_id}" for p in result.live]
+        lines += [f"{k} FAILED: {v}" for k, v in result.failed.items()]
+        return "\n".join(lines) or "Already published."
+
+    _show(_run(go))
+
+
+@mkt_app.command("unpublish")
+def mkt_unpublish(code: str) -> None:
+    """Delete a listing's live posts (Page post and Instagram media) and mark them DELETED."""
+    from sqlmodel import select
+
+    from baby_arb.marketing import pipeline as pl
+    from baby_arb.marketing.publish import MetaError, make_meta
+    from baby_arb.posting.tables import Publication
+
+    meta = make_meta(get_settings())
+    if meta is None:
+        console.print("Publishing is off: set META_PUBLISH_ENABLED=true and the META_* values.")
+        raise typer.Exit(code=1)
+
+    def go(ctx: Any) -> str:
+        listing = pl.get_listing(ctx.session, code)
+        lines = []
+        for pub in ctx.session.exec(select(Publication).where(
+                Publication.listing_code == listing.code, Publication.status == "LIVE")).all():
+            try:
+                meta.delete(pub.post_id or "", pub.platform)
+                pub.status = "DELETED"
+                lines.append(f"{pub.platform}: deleted {pub.post_id}")
+            except MetaError as exc:
+                lines.append(f"{pub.platform}: not deleted ({exc}); delete {pub.url} by hand")
+            ctx.session.add(pub)
+        ctx.session.commit()
+        return "\n".join(lines) or "Nothing live."
+
+    _show(_run(go))
+
+
 @mkt_app.command("render")
 def mkt_render(code: str) -> None:
     """Render the next round of a listing in preview."""
@@ -278,8 +343,12 @@ def cal_tick(
             console.print("[red]TELEGRAM_BOT_TOKEN is not set[/red]")
             raise typer.Exit(code=1)
         notifier = OpsSender(settings.telegram_bot_token, Access.from_settings(settings))
+    from baby_arb.marketing.publish import make_meta
+
+    meta = None if dry_run else make_meta(settings)
     with Session(get_engine(settings.database_url)) as session:
-        done = tick(session, load_config(), notifier, settings.telegram_ops_chat_id, utcnow())
+        done = tick(session, load_config(), notifier, settings.telegram_ops_chat_id, utcnow(),
+                    meta=meta, assets_dir=Path(settings.marketing_assets_dir))
     for line in done:  # empty output when nothing happened (Hermes no_agent stays silent)
         console.print(line)
 

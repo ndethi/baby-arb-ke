@@ -32,6 +32,7 @@ from baby_arb.marketing.bot.cards import HELP, Album, Out, Text, step_messages
 from baby_arb.marketing.bot.send import telegram_copy
 from baby_arb.marketing.calendar import CONTENT_KINDS, CalendarConfig, format_week, week_view
 from baby_arb.marketing.lookup import LookupResult
+from baby_arb.marketing.publish import MetaClient
 from baby_arb.marketing.recall import RecallCheck
 from baby_arb.marketing.render.static import RenderError
 from baby_arb.marketing.tick import Notifier, tick
@@ -65,6 +66,7 @@ class BotDeps:
     completer: pl.Completer
     lookup: Callable[[str, str | None], LookupResult] | None = None
     recall: Callable[[str | None, str | None, str | None], RecallCheck] | None = None
+    meta: MetaClient | None = None  # Phase 3 publishing (None: slot reminders)
     notifier_factory: Callable[[], Notifier] | None = None
     tick_enabled: bool = True
 
@@ -411,7 +413,8 @@ def _tick_once(deps: BotDeps) -> list[str]:
         return []
     cfg = deps.load_cfg()
     with Session(deps.engine) as session:
-        return tick(session, cfg, deps.notifier_factory(), deps.ops_chat_id, utcnow())
+        return tick(session, cfg, deps.notifier_factory(), deps.ops_chat_id, utcnow(),
+                    meta=deps.meta, assets_dir=deps.assets_dir)
 
 
 async def run_tick(deps: BotDeps) -> list[str]:
