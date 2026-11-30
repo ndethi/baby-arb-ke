@@ -200,3 +200,17 @@ Answers to clarifying questions: graphics = upgrade the current look in-house (o
 - TikTok developer sign-up: Chrome opened to the sign-up page; the email, verification code, password and terms acceptance are the operator's.
 
 **Outcome:** commit below.
+
+## 2026-11-30 · Claude Code (claude-opus-5-5) · TikTok site verification
+**Prompt** (verbatim):
+> ok lets go on and proof we own the website
+> go ahead and upload the logo you made
+> we set up sandbox and record the demo
+> then lets copy the keys
+
+**Decisions:**
+- TikTok's URL-prefix verification for https://ndethi.github.io/baby-arb-ke/site/ needs its signature file at that prefix. Added `docs/site/tiktok<token>.txt` exactly as downloaded (68 bytes, `tiktok-developers-site-verification=...`). It is a public verification string, not a secret.
+- The developer app lives in the organization ending 8039; a duplicate empty organization (…5192) was created by a double click and is pending the operator's decision.
+- App client key and secret are not copied by the agent: the operator pastes them into .env.
+
+**Outcome:** commit below.
