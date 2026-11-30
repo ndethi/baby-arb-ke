@@ -197,3 +197,21 @@ def test_failed_draft_sends_video_to_post_by_hand(db_engine, tmp_path, stub_reel
         assert draft.status == "FAILED" and "banned" in draft.error
         assert ("video", "tiktok.mp4") in note.sent
         assert any("TikTok draft didn't go" in t for k, t in note.sent if k == "text")
+
+
+def test_send_draft_now_uploads_records_and_respects_the_cap(db_engine, tmp_path, stub_reel):  # noqa: F811
+    from baby_arb.marketing.tick import send_draft_now
+
+    with Session(db_engine) as s:
+        code = _approved(s, tmp_path, WED)
+        fake = FakeTikTok()
+        assert send_draft_now(s, code.lower(), fake, tmp_path / "a", NOW) == "pid1"
+        (draft,) = _drafts(s)
+        assert (draft.status, draft.kind, draft.post_id) == ("LIVE", "draft", "pid1")
+        for _ in range(4):
+            send_draft_now(s, code, fake, tmp_path / "a", NOW)
+        with pytest.raises(tt.TikTokError, match="5 TikTok drafts"):
+            send_draft_now(s, code, fake, tmp_path / "a", NOW + timedelta(hours=23))
+        assert send_draft_now(s, code, fake, tmp_path / "a", NOW + timedelta(hours=25)) == "pid6"
+        with pytest.raises(tt.TikTokError, match="no listing"):
+            send_draft_now(s, "P-9999", fake, tmp_path / "a", NOW)

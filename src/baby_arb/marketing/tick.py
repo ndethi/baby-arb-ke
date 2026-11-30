@@ -207,6 +207,38 @@ def _tiktok_video(session: Session, listing: Listing, assets_dir: Path) -> Path 
         return None
 
 
+def drafts_sent_since(session: Session, since: datetime) -> int:
+    """TikTok drafts uploaded since a time (TikTok caps pending drafts per 24 h)."""
+    return len(session.exec(select(Publication).where(
+        Publication.platform == "tiktok", Publication.kind == "draft",
+        Publication.status == "LIVE", Publication.published_at > since)).all())
+
+
+def send_draft_now(session: Session, code: str, tiktok: TikTokClient, assets_dir: Path,
+                   now: datetime) -> str:
+    """Upload one listing's clean video to the TikTok inbox now (admin's manual command).
+
+    Counts toward the 24-hour cap like queued drafts and is recorded the same way.
+    Nothing is posted publicly: TikTok only notifies the creator.
+
+    Raises:
+        TikTokError: the cap is reached, there is no video, or TikTok refused.
+    """
+    listing = session.get(Listing, code.upper())
+    if listing is None:
+        raise TikTokError(f"no listing {code}")
+    if drafts_sent_since(session, as_utc(now) - DRAFT_WINDOW) >= DAILY_DRAFTS:
+        raise TikTokError(f"{DAILY_DRAFTS} TikTok drafts already sent in the last 24 hours")
+    video = _tiktok_video(session, listing, assets_dir)
+    if video is None:
+        raise TikTokError(f"no TikTok video could be made for {listing.code}")
+    publish_id = tiktok.upload_draft(video)
+    session.add(Publication(listing_code=listing.code, platform="tiktok", kind="draft",
+                            post_id=publish_id, status="LIVE", published_at=as_utc(now)))
+    session.commit()
+    return publish_id
+
+
 def _tiktok_drafts(session: Session, notifier: Notifier, chat: int, now: datetime,
                    tiktok: TikTokClient, assets_dir: Path, announce: bool = False) -> list[str]:
     """Send waiting TikTok drafts, oldest first, while under TikTok's 24-hour cap.

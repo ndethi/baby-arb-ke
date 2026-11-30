@@ -299,6 +299,39 @@ def mkt_tiktok_login(
                   f"Token saved to {settings.tiktok_token_file}.")
 
 
+@mkt_app.command("tiktok-draft")
+def mkt_tiktok_draft(code: str) -> None:
+    """Send one listing's clean video to your TikTok inbox as a draft now (needs tiktok-login).
+
+    Works even while TIKTOK_DRAFTS_ENABLED is off (it's your explicit command), and
+    counts toward TikTok's 5 drafts a day. Nothing is posted publicly.
+    """
+    from baby_arb.marketing.tick import send_draft_now
+    from baby_arb.marketing.tiktok import TikTokClient, TikTokError, TokenStore
+    from baby_arb.posting.tables import utcnow
+    from baby_arb.storage.db import get_engine
+
+    settings = get_settings()
+    if not (settings.tiktok_client_key and settings.tiktok_client_secret):
+        console.print("[red]TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET are not set in .env[/red]")
+        raise typer.Exit(code=1)
+    client = TikTokClient(settings.tiktok_client_key, settings.tiktok_client_secret,
+                          settings.tiktok_redirect_uri, TokenStore(Path(settings.tiktok_token_file)))
+    with Session(get_engine(settings.database_url)) as session:
+        try:
+            publish_id = send_draft_now(session, code, client,
+                                        Path(settings.marketing_assets_dir), utcnow())
+        except TikTokError as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(code=1) from None
+    console.print(f"📥 {code.upper()}: sent to your TikTok inbox (publish id {publish_id}). "
+                  "Open TikTok's notification to finish the post.", emoji=False)
+    try:
+        console.print(f"TikTok status: {client.status(publish_id)}")
+    except TikTokError as exc:
+        console.print(f"[yellow]status check failed: {exc}[/yellow]")
+
+
 @mkt_app.command("render")
 def mkt_render(code: str) -> None:
     """Render the next round of a listing in preview."""

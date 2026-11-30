@@ -214,3 +214,5 @@ Answers to clarifying questions: graphics = upgrade the current look in-house (o
 - App client key and secret are not copied by the agent: the operator pastes them into .env.
 
 **Outcome:** commit below.
+- Demo prep: added `baby-arb mkt tiktok-draft CODE` (tick.send_draft_now) to send one listing's clean video to the TikTok inbox on the admin's explicit command, so the review demo can show Login Kit + inbox upload without publishing to Facebook/Instagram. It works with TIKTOK_DRAFTS_ENABLED off (explicit command), counts toward and enforces the 5-a-day cap, and records the draft like queued ones.
+- Sandbox "demo" created on the developer app (Login Kit + Content Posting API, same redirect, video.upload only); the operator logs in as the target user. The production draft can't be saved until the demo video is uploaded, so it is kept open in its tab.
