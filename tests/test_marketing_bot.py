@@ -111,3 +111,39 @@ def test_sender_refuses_non_admin_destinations_before_any_network():
     assert route.call_count == 0
     assert sender.send_message(OPS, "hi")["message_id"] == 9
     assert route.call_count == 1
+
+
+@respx.mock
+@pytest.mark.parametrize("response", [
+    httpx.Response(401, json={"ok": False, "description": "Unauthorized"}),
+    httpx.Response(200, json={"ok": False, "description": "Bad Request: chat not found"}),
+    httpx.ConnectError("boom"),
+])
+def test_telegram_errors_never_carry_the_bot_token(response):
+    from baby_arb.marketing.bot.send import TelegramSendError
+
+    route = respx.post(f"{API_BASE}/bot123:secret/sendMessage")
+    if isinstance(response, Exception):
+        route.mock(side_effect=response)
+    else:
+        route.mock(return_value=response)
+    sender = OpsSender("123:secret", Access.from_settings(_settings()))
+    with pytest.raises(TelegramSendError) as info:
+        sender.send_message(OPS, "hi")
+    text = str(info.value)
+    assert "secret" not in text and "123:" not in text and "sendMessage" in text
+    # No chained httpx error either: its text would quote the URL with the token.
+    assert info.value.__cause__ is None
+    assert info.value.__context__ is None or info.value.__suppress_context__
+
+
+def test_preview_buttons_say_checked_when_a_review_is_open():
+    from baby_arb.marketing.bot.cards import preview_buttons
+
+    plain = [label for row in preview_buttons("P-0001") for label, _ in row]
+    checked = {label: data for row in preview_buttons("P-0001", needs_check=True)
+               for label, data in row}
+    assert "⏩ Now" in plain and "⏭ Skip" in plain
+    assert checked["✅ Approve (checked)"] == "a:approve:P-0001"
+    assert checked["⏩ Now (checked)"] == "a:nowc:P-0001"
+    assert checked["⏭ Skip (checked)"] == "a:skipc:P-0001"

@@ -7,8 +7,9 @@ messages. Hard rules enforced here:
   changes it; the pricing check only adds a warning.
 - BLOCK can never be approved and stops the flow before any render.
 - REVIEW (including "recall not checked") renders straight to the preview with
-  the reasons as a warning; the admin's Approve is the explicit override and
-  is recorded on the verdict (`override_by`).
+  the reasons as a warning; the admin's "✅ Approve (checked)" is the explicit
+  override and is recorded on the verdict (`override_by`). ⏩ Now and ⏭ Skip
+  refuse while a review is open.
 - A `#test` tag (or `mark_test`) flags a listing as a test so reports and
   later phases can leave it out.
 - Phase 2 identify: when the admin gives no item name, the photos are read
@@ -938,7 +939,14 @@ def _drop_schedule(ctx: Context, code: str, note: str) -> None:
         move_schedule(ctx.session, row, "SKIPPED", ctx.actor, note)
 
 
-def _check_approvable(ctx: Context, listing: Listing) -> None:
+def _check_approvable(ctx: Context, listing: Listing, checked: bool = False) -> None:
+    """Refuse a listing that can't be approved yet.
+
+    Args:
+        checked: the admin pressed the labelled "✅ Approve (checked)" (or `mkt approve`
+            without --now). Only that clears an open REVIEW; ⏩ Now and ⏭ Skip never
+            do, so a possible recall can't go live from a tap that didn't say so.
+    """
     if listing.status != "PREVIEW":
         raise FlowError(f"{listing.code} is {listing.status}; only a preview can be approved.")
     if listing.kind == "content":
@@ -956,19 +964,25 @@ def _check_approvable(ctx: Context, listing: Listing) -> None:
     if verdict.verdict == "BLOCK":
         raise FlowError(f"{listing.code} is BLOCKED and can never be approved.")
     if verdict.verdict == "REVIEW" and not verdict.override_by:
-        # Approving (or skipping into APPROVED) is the admin's explicit check.
-        verdict.override_by = ctx.actor
+        if not checked:
+            reasons = "; ".join(review_reasons(verdict)) or "safety review"
+            raise FlowError(f"{listing.code} has an open safety review ({reasons}). "
+                            "Check it, then tap ✅ Approve (checked).")
+        verdict.override_by = ctx.actor  # the labelled Approve is the explicit override
         ctx.session.add(verdict)
 
 
-def approve(ctx: Context, code: str, now: bool = False) -> str:
+def approve(ctx: Context, code: str, now: bool = False, checked: bool | None = None) -> str:
     """✅ Approve (proposed slot) or ⏩ Now. Returns the confirmation text.
+
+    `checked` (default: True for Approve, False for Now) says the admin pressed a
+    button labelled "(checked)", which is what clears an open safety review.
 
     Raises:
         FlowError: not approvable (BLOCK, un-overridden REVIEW, no slot...).
     """
     listing = get_listing(ctx.session, code)
-    _check_approvable(ctx, listing)
+    _check_approvable(ctx, listing, checked=(not now) if checked is None else checked)
     row = active_schedule(ctx.session, listing.code)
     if now:
         if row is None:
@@ -992,15 +1006,17 @@ def approve(ctx: Context, code: str, now: bool = False) -> str:
     return f"✅ {listing.code} approved and queued for {local:%a %d %b %H:%M}."
 
 
-def skip(ctx: Context, code: str) -> str:
+def skip(ctx: Context, code: str, checked: bool = False) -> str:
     """⏭ Skip: keep (or make) the listing APPROVED with no slot.
+
+    From a preview with an open safety review only "⏭ Skip (checked)" (checked=True) works.
 
     Raises:
         FlowError: wrong status.
     """
     listing = get_listing(ctx.session, code)
     if listing.status == "PREVIEW":
-        _check_approvable(ctx, listing)
+        _check_approvable(ctx, listing, checked=checked)
         _drop_schedule(ctx, listing.code, "skip")
         move_listing(ctx.session, listing, "APPROVED", ctx.actor, "skip: no slot")
     elif listing.status == "SCHEDULED":

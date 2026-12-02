@@ -72,3 +72,17 @@ def test_cli_tick_dry_run_silent_when_idle(env):
 
 def test_cli_cal_next(env):
     assert "Slot:" in _ok(["mkt", "cal", "next", "drop"])
+
+
+def test_cli_publish_refuses_anything_not_yet_approved(env, monkeypatch):
+    """`mkt publish` is a manual one-off; it may only post what an admin approved."""
+    published = []
+    monkeypatch.setattr("baby_arb.marketing.publish.make_meta", lambda settings: object())
+    monkeypatch.setattr("baby_arb.marketing.publish.publish_listing",
+                        lambda *a, **kw: published.append(a) or None)
+    _ok(["mkt", "intake", "--album", str(env), "--line", "2000 B 0-36m washed"])
+    _ok(["mkt", "answer", "P-0001", "title", "Graco Modes stroller"])  # PREVIEW, open review
+    result = runner.invoke(app, ["mkt", "publish", "P-0001", "--no-reel"])
+    assert result.exit_code == 1
+    assert "PREVIEW; only an approved, scheduled or live listing" in result.stdout
+    assert published == []

@@ -102,6 +102,33 @@ def _age_token(tokens: list[str]) -> tuple[str | None, int]:
     return None, 0
 
 
+MAX_NAME_WORDS = 4
+_NAME_END = re.compile(r"[,;:|]$")
+
+
+def _seller_name(tokens: list[str]) -> tuple[str, list[str]]:
+    """Split `#seller <price>` tokens into (seller name, notes).
+
+    The name is private (never on a post, deleted 30 days after the sale), so when in
+    doubt words go to the name, not to the public notes:
+    - a separator ends the name: "Mary Wanjiku, barely used" or "Mary Wanjiku - barely used";
+    - otherwise the leading capitalised words are the name: "Mary Wanjiku barely used".
+    The admin sees the name on the seller card and can fix it with `seller L-000N <name> ...`.
+    """
+    window = tokens[:MAX_NAME_WORDS + 1]
+    for i, tok in enumerate(window):
+        if tok in {"-", "|", "/"} and i > 0:
+            return " ".join(tokens[:i]), tokens[i + 1:]
+        if _NAME_END.search(tok) and i < MAX_NAME_WORDS:
+            name = " ".join([*tokens[:i], tok.rstrip(",;:|")]).strip()
+            return name, tokens[i + 1:]
+    count = 1
+    while (count < len(tokens) and count < MAX_NAME_WORDS
+           and tokens[count][:1].isupper() and tokens[count].isalpha()):
+        count += 1
+    return " ".join(tokens[:count]), tokens[count:]
+
+
 def parse_line(line: str | None) -> ParsedLine:
     """Parse a drop caption.
 
@@ -147,7 +174,7 @@ def parse_line(line: str | None) -> ParsedLine:
     age: str | None = None
     if kind == "seller":
         if price is not None and rest:
-            seller_name, rest = rest[0], rest[1:]
+            seller_name, rest = _seller_name(rest)
     else:
         if rest and _GRADE.match(rest[0]) and (len(rest) == 1 or rest[0].isupper()):
             grade, rest = rest[0].upper(), rest[1:]

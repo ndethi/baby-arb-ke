@@ -38,14 +38,18 @@ def preview_buttons(code: str, needs_check: bool = False,
                     price_ref: int | None = None) -> Buttons:
     """✅ Approve ✏️ Edit ❌ Reject / ⏩ Now 🕒 Move ⏭ Skip.
 
-    With open safety review reasons the approve label says the admin checked it.
+    With open safety review reasons the Approve, Now and Skip labels say the admin
+    checked it; only those buttons clear the review.
     """
     approve = "✅ Approve (checked)" if needs_check else "✅ Approve"
+    # Only a button that says "(checked)" clears an open review; nowc/skipc carry that.
+    now = ("⏩ Now (checked)", f"a:nowc:{code}") if needs_check else ("⏩ Now", f"a:now:{code}")
+    skip = (("⏭ Skip (checked)", f"a:skipc:{code}") if needs_check
+            else ("⏭ Skip", f"a:skip:{code}"))
     return [
         [(approve, f"a:approve:{code}"), ("✏️ Edit", f"a:edit:{code}"),
          ("❌ Reject", f"a:reject:{code}")],
-        [("⏩ Now", f"a:now:{code}"), ("🕒 Move", f"a:move:{code}"),
-         ("⏭ Skip", f"a:skip:{code}")],
+        [now, ("🕒 Move", f"a:move:{code}"), skip],
     ] + ([[(f"Use KES {price_ref:,} as 'new from'", f"a:useref:{code}")]] if price_ref else [])
 
 
