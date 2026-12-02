@@ -359,13 +359,18 @@ def mkt_approve(
     code: str,
     at: Annotated[str | None, typer.Option(help="Move first, e.g. 'fri 19:00'")] = None,
     now: Annotated[bool, typer.Option(help="Queue for immediate posting")] = False,
+    checked: Annotated[bool, typer.Option(
+        help="With --now: you checked the open safety review")] = False,
 ) -> None:
-    """Approve a preview into its slot (or --at a time, or --now)."""
+    """Approve a preview into its slot (or --at a time, or --now).
+
+    Approving into a slot counts as checking an open safety review; --now needs --checked.
+    """
     from baby_arb.marketing import pipeline as pl
 
     def go(ctx: Any) -> str:
         moved = pl.move(ctx, code, at) + "\n" if at else ""
-        return moved + pl.approve(ctx, code, now=now)
+        return moved + pl.approve(ctx, code, now=now, checked=checked or not now)
 
     _show(_run(go))
 
@@ -424,11 +429,15 @@ def cal_move(code: str, when: str) -> None:
 
 
 @cal_app.command("skip")
-def cal_skip(code: str) -> None:
+def cal_skip(
+    code: str,
+    checked: Annotated[bool, typer.Option(
+        help="From a preview: you checked the open safety review")] = False,
+) -> None:
     """Take a listing off the calendar; it stays APPROVED."""
     from baby_arb.marketing import pipeline as pl
 
-    _show(_run(lambda ctx: pl.skip(ctx, code)))
+    _show(_run(lambda ctx: pl.skip(ctx, code, checked=checked)))
 
 
 @cal_app.command("posted")

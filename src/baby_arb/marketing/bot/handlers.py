@@ -350,9 +350,11 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     actor, uid = str(query.from_user.id), query.from_user.id
     result: object
     if action == "approve":
-        result = await run_flow(deps, actor, lambda ctx: pl.approve(ctx, code))
-    elif action == "now":
-        result = await run_flow(deps, actor, lambda ctx: pl.approve(ctx, code, now=True))
+        result = await run_flow(deps, actor, lambda ctx: pl.approve(ctx, code, checked=True))
+    elif action in ("now", "nowc"):
+        checked = action == "nowc"  # "⏩ Now (checked)" on a preview with an open review
+        result = await run_flow(deps, actor,
+                                lambda ctx: pl.approve(ctx, code, now=True, checked=checked))
         await _respond(context, deps, chat_id, uid, result)
         await run_tick(deps)
         return
@@ -370,8 +372,9 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     elif action == "move":
         _set_await(deps, chat_id, uid, "move", code)
         result = Text(f"{code}: when? e.g. 'fri 19:00', 'tomorrow 12:30', '2026-12-01 19:00'")
-    elif action == "skip":
-        result = await run_flow(deps, actor, lambda ctx: pl.skip(ctx, code))
+    elif action in ("skip", "skipc"):
+        checked = action == "skipc"
+        result = await run_flow(deps, actor, lambda ctx: pl.skip(ctx, code, checked=checked))
     elif action == "override":
         result = await run_flow(deps, actor, lambda ctx: pl.override(ctx, code))
     elif action == "posted":
