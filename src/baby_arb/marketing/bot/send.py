@@ -45,6 +45,14 @@ class DestinationNotAllowedError(RuntimeError):
     """Raised when a send targets a chat outside the allow-list."""
 
 
+class TelegramSendError(RuntimeError):
+    """Telegram refused or couldn't be reached.
+
+    The message names the method and Telegram's own description only. httpx's errors
+    quote the request URL, which holds the bot token, so they are never passed on.
+    """
+
+
 class OpsSender:
     """Send Telegram messages to admins and the ops group only."""
 
@@ -52,6 +60,27 @@ class OpsSender:
         self._token = token
         self._access = access
         self._client = client or httpx.Client(timeout=30.0)
+
+    def _post(self, method: str, timeout: float | None = None, **kwargs: Any) -> Any:
+        """POST to the Bot API and return `result`; errors never carry the token.
+
+        Raises:
+            TelegramSendError: transport failure, HTTP error or `ok: false`.
+        """
+        if timeout is not None:
+            kwargs["timeout"] = timeout
+        try:
+            resp = self._client.post(f"{API_BASE}/bot{self._token}/{method}", **kwargs)
+        except httpx.HTTPError as exc:
+            raise TelegramSendError(f"{method}: {type(exc).__name__}") from None
+        try:
+            body = resp.json()
+        except ValueError:
+            body = {}
+        if resp.status_code >= 400 or not body.get("ok", False):
+            detail = body.get("description") or f"HTTP {resp.status_code}"
+            raise TelegramSendError(f"{method} refused: {detail}")
+        return body["result"]
 
     def _check(self, chat_id: int) -> None:
         if chat_id not in self._access.chat_ids:
@@ -64,15 +93,30 @@ class OpsSender:
 
         Raises:
             DestinationNotAllowedError: chat_id is not allow-listed.
-            httpx.HTTPStatusError: Telegram rejected the call.
+            TelegramSendError: Telegram refused the call (the token is never in the message).
         """
         self._check(chat_id)
         payload: dict[str, Any] = {"chat_id": chat_id, "text": text}
         if reply_markup is not None:
             payload["reply_markup"] = reply_markup
-        resp = self._client.post(f"{API_BASE}/bot{self._token}/sendMessage", json=payload)
-        resp.raise_for_status()
-        result: dict[str, Any] = resp.json()["result"]
+        result: dict[str, Any] = self._post("sendMessage", json=payload)
+        return result
+
+    def send_video(self, chat_id: int, path: Path, caption: str | None = None) -> dict[str, Any]:
+        """Send one local MP4; returns Telegram's `result` object.
+
+        Raises:
+            DestinationNotAllowedError: chat_id is not allow-listed.
+            TelegramSendError: Telegram refused the call (the token is never in the message).
+        """
+        self._check(chat_id)
+        data = {"chat_id": str(chat_id), "supports_streaming": "true"}
+        if caption:
+            data["caption"] = caption[:1024]
+        with path.open("rb") as fh:
+            result: dict[str, Any] = self._post(
+                "sendVideo", timeout=MEDIA_TIMEOUT, data=data,
+                files={"video": (path.name, fh, "video/mp4")})
         return result
 
     def send_media_group(
@@ -83,7 +127,7 @@ class OpsSender:
         Raises:
             DestinationNotAllowedError: chat_id is not allow-listed.
             ValueError: no images or more than 10.
-            httpx.HTTPStatusError: Telegram rejected the call.
+            TelegramSendError: Telegram refused the call (the token is never in the message).
         """
         self._check(chat_id)
         if not 1 <= len(paths) <= MAX_ALBUM:
@@ -99,12 +143,9 @@ class OpsSender:
                 if i == 0 and caption:
                     item["caption"] = caption[:1024]
                 media.append(item)
-            resp = self._client.post(
-                f"{API_BASE}/bot{self._token}/sendMediaGroup",
+            result: list[dict[str, Any]] = self._post(
+                "sendMediaGroup", timeout=MEDIA_TIMEOUT,
                 data={"chat_id": str(chat_id), "media": json.dumps(media)},
                 files=files,
-                timeout=MEDIA_TIMEOUT,
             )
-        resp.raise_for_status()
-        result: list[dict[str, Any]] = resp.json()["result"]
         return result

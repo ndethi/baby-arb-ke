@@ -21,7 +21,6 @@ from baby_arb.posting.screen import screen
         ("seated walker with toys", "seated_walker"),
         ("baby walker", "seated_walker"),
         ("cot mattress 120x60", "mattress"),
-        ("Tommee Tippee bottles x4", "bottle"),
         ("Sophie the giraffe teether", "teether"),
     ],
 )
@@ -41,6 +40,7 @@ def test_never_sell_items_are_blocked(text, reason):
         ("Bugaboo Fox 3 stroller", "stroller"),
         ("musical mobile, battery operated", "battery_or_heating"),
         ("bottle warmer", "battery_or_heating"),
+        ("Tommee Tippee bottles x4", "bottle"),  # REVIEW since 2026-11-29 (operator)
         ("magnetic tiles 60pc", "magnets"),
         ("Jellycat plush bunny", "plush"),
         ("VTech push walker", "walker_type_unclear"),

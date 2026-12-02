@@ -181,4 +181,4 @@ def test_admin_named_item_is_looked_up_with_the_admins_words(ctx):
     ctx.lookup = lambda title, brand: looked.append((title, brand)) or _found()
     step = pl.intake(ctx, [PHOTO], "2000")
     pl.answer(ctx, step.code, "title", "Huanger Music Walker")
-    assert looked == [("Huanger Music Walker", None)]
+    assert looked == [("Huanger Music Walker", "Huanger")]  # brand from the typed name

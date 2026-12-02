@@ -20,14 +20,14 @@ Position = Literal["top-left", "top-right", "bottom-left", "bottom-right"]
 POSITIONS: tuple[Position, ...] = ("top-left", "top-right", "bottom-left", "bottom-right")
 Focus = Literal["center", "top", "bottom", "left", "right"]
 FOCI: tuple[Focus, ...] = ("center", "top", "bottom", "left", "right")
-Template = Literal["classic", "bold"]
-TEMPLATES: tuple[Template, ...] = ("classic", "bold")
+Template = Literal["classic", "bold", "studio"]
+TEMPLATES: tuple[Template, ...] = ("classic", "bold", "studio")
 
 TOGGLEABLE: frozenset[str] = frozenset({"condition", "cta", "anchor", "details"})
 MOVABLE: frozenset[str] = frozenset({"price", "code", "condition"})
 MIN_STEP, MAX_STEP = -2, 3
 
-TEMPLATE_VERSION = 2  # 2: details strip
+TEMPLATE_VERSION = 3  # 2: details strip; 3: studio template
 
 DEFAULT_POSITIONS: dict[str, Position] = {
     "price": "bottom-left", "code": "top-right", "condition": "top-left",
@@ -46,7 +46,7 @@ class Rect(BaseModel):
 class Layout(BaseModel):
     """Everything about a render that is not a listing field."""
 
-    template: Template = "classic"
+    template: Template = "studio"  # new listings; stored layouts keep their own
     photo_order: list[int] = Field(default_factory=list)  # photo numbers, hero first
     sizes: dict[str, int] = Field(default_factory=dict)
     positions: dict[str, Position] = Field(default_factory=lambda: dict(DEFAULT_POSITIONS))

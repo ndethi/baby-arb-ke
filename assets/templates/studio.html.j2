@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- babyReShop KE "studio" listing graphic, template version {{ template_version }}.
+     Feed: full-bleed photo with top and bottom scrims. Story / TikTok: the whole
+     photo on a rounded card over a blurred copy of itself, so nothing is cropped.
+     The photo itself is never altered. Elements carry data-el for checks.py. -->
+<style>
+  :root {
+    --ink: #1b2130;
+    --paper: #fffaf3;
+    --tag: {{ '#ffd84d' if not seller else '#bfe8dc' }};
+    --tag-ink: #1b2130;
+    --cta: #f0643c;
+    --cta-ink: #ffffff;
+    --chip: rgba(255, 255, 255, 0.92);
+    --font: "Avenir Next", "Avenir", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: {{ width }}px; height: {{ height }}px; overflow: hidden; }
+  body { background: var(--ink); font-family: var(--font); color: #fff; position: relative; }
+
+  .bg { position: absolute; inset: -80px; background: url("{{ hero_src }}") center / cover no-repeat;
+        filter: blur(48px) brightness(0.55) saturate(1.15); }
+  .full { position: absolute; inset: 0; }
+  .full img { width: 100%; height: 100%; object-fit: cover; object-position: {{ focus }}; display: block; }
+  .scrim-top { position: absolute; left: 0; right: 0; top: 0; height: 300px;
+               background: linear-gradient(rgba(16, 20, 30, 0.55), rgba(16, 20, 30, 0)); }
+  .scrim-bottom { position: absolute; left: 0; right: 0; bottom: 0; height: {{ scrim_bottom }}px;
+                  background: linear-gradient(rgba(16, 20, 30, 0), rgba(16, 20, 30, 0.78) 55%, rgba(16, 20, 30, 0.9)); }
+
+  .frame { position: absolute; left: {{ margin_x }}px; right: {{ margin_x }}px; top: {{ safe_top }}px;
+           bottom: {{ safe_bottom }}px; display: flex; flex-direction: column; gap: 26px; }
+  .header { display: flex; align-items: center; justify-content: space-between; gap: 20px; flex: none; }
+  .brand { font-size: 36px; font-weight: 800; letter-spacing: 0.01em; color: #fff;
+           text-shadow: 0 2px 12px rgba(0, 0, 0, 0.35); white-space: nowrap; }
+  .brand b { color: var(--tag); font-weight: 800; }
+  .code { font-size: {{ px.code }}px; font-weight: 800; letter-spacing: 0.05em; color: var(--ink);
+          background: var(--chip); padding: 0.22em 0.6em; border-radius: 999px; white-space: nowrap; line-height: 1.1; }
+
+  .card { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  .card img { max-width: 100%; max-height: 100%; border-radius: 36px; display: block;
+              object-fit: cover; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+              border: 6px solid rgba(255, 255, 255, 0.9); }
+
+  .stack { flex: none; display: flex; flex-direction: column; gap: 18px;
+           align-items: {{ 'flex-end' if align == 'right' else 'flex-start' }};
+           text-align: {{ align }}; }
+  .seller-tag { font-size: {{ px.seller_tag }}px; font-weight: 800; background: var(--paper); color: var(--ink);
+                padding: 0.25em 0.65em; border-radius: 999px; white-space: nowrap; }
+  .details { display: flex; flex-wrap: wrap; gap: 12px; font-size: {{ px.details }}px; font-weight: 700; line-height: 1.1;
+             justify-content: {{ 'flex-end' if align == 'right' else 'flex-start' }}; }
+  .chip { background: var(--chip); color: var(--ink); padding: 0.32em 0.7em 0.32em 0.55em; border-radius: 999px; white-space: nowrap; }
+  .chip::before { content: "✓"; color: #2f9e7a; font-weight: 900; margin-right: 0.35em; }
+  .title { font-size: {{ px.title }}px; font-weight: 700; line-height: 1.12; color: #fff; max-width: 100%;
+           text-shadow: 0 2px 16px rgba(0, 0, 0, 0.5);
+           display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .row { margin: 6px 0 14px; display: flex; align-items: center; gap: 20px; flex-wrap: wrap;
+         flex-direction: {{ 'row-reverse' if align == 'right' else 'row' }}; }
+  .price { position: relative; font-size: {{ px.price }}px; font-weight: 800; line-height: 1;
+           background: var(--tag); color: var(--tag-ink); padding: 0.2em 0.45em 0.2em 0.75em;
+           border-radius: 0.18em 0.28em 0.28em 0.18em; white-space: nowrap; transform: rotate(-2deg);
+           box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35); letter-spacing: -0.01em; }
+  .price::before { content: ""; position: absolute; left: 0.28em; top: 50%; width: 0.16em; height: 0.16em;
+                   margin-top: -0.08em; border-radius: 50%; background: transparent;
+                   border: 0.045em solid rgba(27, 33, 48, 0.55); }
+  .price small { font-size: 0.42em; font-weight: 800; margin-right: 0.2em; vertical-align: 0.6em; letter-spacing: 0.04em; }
+  .condition { font-size: {{ px.condition }}px; font-weight: 700; color: #fff; white-space: nowrap;
+               border: 3px solid rgba(255, 255, 255, 0.85); padding: 0.2em 0.6em; border-radius: 999px; }
+  .anchor { font-size: {{ px.anchor }}px; font-weight: 600; color: rgba(255, 255, 255, 0.92); }
+
+  .cta { position: absolute; left: {{ margin_x }}px; right: {{ margin_x }}px; bottom: {{ cta_bottom + cta_gap }}px;
+         height: {{ cta_height - 2 * cta_gap }}px; background: var(--cta); color: var(--cta-ink); border-radius: 999px;
+         display: flex; align-items: center; justify-content: center; gap: 0.5em;
+         font-size: {{ px.cta }}px; font-weight: 800; letter-spacing: 0.01em; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35); }
+  .cta span { font-weight: 600; opacity: 0.9; }
+
+  /* Video layers. "base": the photo alone (it zooms). "chrome": shading, logo and
+     code on a transparent page (fixed for the whole video). "text": the rest on a
+     transparent page (it slides in per shot). "all" is the still. */
+  body.base .scrim-top, body.base .scrim-bottom, body.base .header, body.base .stack,
+  body.base .cta { visibility: hidden; }
+  body.chrome, body.text { background: transparent; }
+  body.chrome .bg, body.chrome .full, body.text .bg, body.text .full { display: none; }
+  body.chrome .card img, body.text .card img { visibility: hidden; }
+  body.chrome .stack, body.chrome .cta { visibility: hidden; }
+  body.text .header, body.text .scrim-top, body.text .scrim-bottom { visibility: hidden; }
+  /* TikTok's API rules: no logo on uploaded content, so its chrome keeps only the code. */
+  body.clean .brand { visibility: hidden; }
+
+  /* End card of the video. */
+  .end { position: absolute; left: {{ margin_x }}px; right: {{ margin_x }}px; top: {{ safe_top }}px;
+         bottom: {{ safe_bottom }}px; display: flex; flex-direction: column; align-items: center;
+         justify-content: center; gap: 44px; text-align: center; }
+  .end .logo { font-size: 104px; font-weight: 800; letter-spacing: -0.01em; line-height: 1; }
+  .end .logo b { color: var(--tag); }
+  .end .line { font-size: 46px; font-weight: 600; color: rgba(255, 255, 255, 0.9); }
+  .end .pill { font-size: 58px; font-weight: 800; background: var(--cta); color: var(--cta-ink);
+               padding: 0.4em 1em; border-radius: 999px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35); }
+</style>
+</head>
+<body class="{{ layer }}">
+  {% if fmt == 'end' %}
+  <div class="bg"></div>
+  <div class="end">
+    <div class="logo">babyReShop <b>KE</b></div>
+    <div class="pill" data-el="code">DM {{ code }} to buy</div>
+    <div class="line">More preloved finds on @babyreshopke</div>
+  </div>
+  {% else %}
+  {% if fmt == 'feed' %}
+  <div class="full" data-el="photo"><img src="{{ hero_src }}" alt=""></div>
+  {% else %}
+  <div class="bg"></div>
+  {% endif %}
+  <div class="scrim-top"></div>
+  <div class="scrim-bottom"></div>
+  <div class="frame">
+    <div class="header">
+      <div class="brand">babyReShop <b>KE</b></div>
+      <div class="code" data-el="code">{{ code }}</div>
+    </div>
+    <div class="card">{% if fmt != 'feed' %}<img data-el="photo" src="{{ hero_src }}" alt="">{% endif %}</div>
+    <div class="stack">
+      {% if seller %}<div class="seller-tag" data-el="seller_tag">Seller listing</div>{% endif %}
+      {% if details %}
+      <div class="details" data-el="details">{% for chip in details %}<span class="chip">{{ chip }}</span>{% endfor %}</div>
+      {% endif %}
+      {% if title_text %}<div class="title" data-el="title">{{ title_text }}</div>{% endif %}
+      {% if price_text or (show.condition and condition_text) %}
+      <div class="row">
+        {% if price_text %}<div class="price" data-el="price">{{ price_text }}</div>{% endif %}
+        {% if show.condition and condition_text %}<div class="condition" data-el="condition">{{ condition_text }}</div>{% endif %}
+      </div>
+      {% endif %}
+      {% if show.anchor and anchor_text %}<div class="anchor" data-el="anchor">{{ anchor_text }}</div>{% endif %}
+    </div>
+  </div>
+  {% if show.cta and cta_text %}
+  <div class="cta" data-el="cta">DM {{ code }} to buy <span>→</span></div>
+  {% endif %}
+  {% endif %}
+</body>
+</html>

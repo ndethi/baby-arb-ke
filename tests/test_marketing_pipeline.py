@@ -225,8 +225,8 @@ def test_test_tag_and_mark_test(ctx):
 
 
 def test_approve_now(ctx):
-    _to_preview(ctx)
-    pl.approve(ctx, "P-0001", now=True)
+    _to_preview(ctx)  # stroller: an open safety review, so the "(checked)" Now is needed
+    pl.approve(ctx, "P-0001", now=True, checked=True)
     row = ctx.session.exec(select(ScheduleRow)).one()
     assert row.status == "QUEUED" and as_utc(row.slot_at) == as_utc(NOW)
     assert row.moved_from is not None
@@ -241,9 +241,27 @@ def test_reject_logs_reason_as_drift(ctx):
     assert ctx.session.exec(select(ScheduleRow)).one().status == "SKIPPED"
 
 
+def test_now_and_skip_refuse_an_open_review_unless_checked(ctx):
+    _to_preview(ctx)  # stroller + "recall not checked" -> REVIEW
+    for unchecked in (lambda: pl.approve(ctx, "P-0001", now=True),
+                      lambda: pl.skip(ctx, "P-0001")):
+        with pytest.raises(pl.FlowError, match=r"open safety review .*Approve \(checked\)"):
+            unchecked()
+    listing = ctx.session.get(Listing, "P-0001")
+    assert listing.status == "PREVIEW"
+    assert pl.latest_verdict(ctx.session, "P-0001").override_by is None
+    assert ctx.session.exec(select(ScheduleRow)).one().status == "PROPOSED"
+
+
+def test_labelled_approve_records_the_override(ctx):
+    _to_preview(ctx)
+    pl.approve(ctx, "P-0001")  # "✅ Approve (checked)"
+    assert pl.latest_verdict(ctx.session, "P-0001").override_by == "111"
+
+
 def test_skip_keeps_approved_without_slot(ctx):
     _to_preview(ctx)
-    pl.skip(ctx, "P-0001")
+    pl.skip(ctx, "P-0001", checked=True)
     assert ctx.session.get(Listing, "P-0001").status == "APPROVED"
     assert ctx.session.exec(select(ScheduleRow)).one().status == "SKIPPED"
     text = pl.move(ctx, "P-0001", "fri 19:00")

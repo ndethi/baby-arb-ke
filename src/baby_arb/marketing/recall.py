@@ -6,6 +6,8 @@ Minimal by design (ENGINE_SPEC Phase 2, "Recall check"):
   item's model name -> "recalled" (BLOCK).
 - Every word of the item's title (brand and filler removed) matches -> "possible"
   (REVIEW: generic words like "high chair" are too loose to block on).
+- Two or more words of a multi-word model name match -> "possible" (REVIEW), so a
+  recall for "FastAction Fold" isn't "clear" for a "FastAction Fold Click Connect".
 - Recalls for the brand that name neither -> "clear", with the count shown.
 - No brand, or CPSC unreachable -> "unknown" (REVIEW, needs an admin override).
 
@@ -87,18 +89,22 @@ def check_recall(brand: str | None, model: str | None, title: str | None,
     """
     if not brand or not brand.strip():
         return RecallCheck("unknown", "no brand, so recalls can't be checked")
-    recalls = fetch(brand.strip())
+    # "Dr. Brown's" -> "Dr. Brown": CPSC's title search is a plain substring match.
+    recalls = fetch(re.sub(r"['\u2019]s$", "", brand.strip()))
     if recalls is None:
         return RecallCheck("unknown", "CPSC recall database unreachable")
     brand_words = _words(brand)
     model_words = _words(model) - brand_words
     item_words = _words(title) - brand_words
     recalled, possible = [], []
+    # A model number read off the label is exact: either a recall names it or it's clear.
+    exact = bool(model) and any(ch.isdigit() for ch in model or "")
     for recall in recalls:
         words = _recall_words(recall)
         if model_words and model_words <= words:
             recalled.append(_summary(recall))
-        elif item_words and item_words <= words:
+        elif not exact and ((item_words and item_words <= words)
+                            or _partial_model(model_words, words)):
             possible.append(_summary(recall))
     if recalled:
         first = recalled[0]
@@ -112,6 +118,15 @@ def check_recall(brand: str | None, model: str | None, title: str | None,
         return RecallCheck("clear", f"{len(recalls)} CPSC recall(s) for {brand.strip()}, "
                            "none name this item")
     return RecallCheck("clear", f"no CPSC recalls for {brand.strip()}")
+
+
+def _partial_model(model_words: set[str], recall_words: set[str]) -> bool:
+    """A recall naming part of a multi-word model ("FastAction Fold" for a "FastAction
+    Fold Click Connect") is a "possible" match: model families share recalls, so it
+    goes to REVIEW rather than "clear". Two shared words at least, so a lone generic
+    word ("fold", "lite") never counts.
+    """
+    return len(model_words) >= 2 and len(model_words & recall_words) >= 2
 
 
 def cpsc_fetch(client: httpx.Client | None = None) -> Fetch:

@@ -137,7 +137,7 @@ def _rule_clause(clause: str, raw_lower: str) -> list[EditOp] | None:
         return [EditOp(op="crop", target=m.group(1), value=_FOCUS_WORDS[m.group(2)])]
 
     # Template.
-    m = re.search(r"\b(classic|bold)\b(?: template| look| style)?", c)
+    m = re.search(r"\b(classic|bold|studio)\b(?: template| look| style)?", c)
     if m and re.search(r"\btemplate|style|look|use\b|switch", c):
         return [EditOp(op="set_template", value=m.group(1))]
 
@@ -235,7 +235,7 @@ into operations. Allowed operations only (JSON list):
 {"op":"resize","target":<price|code|condition|cta|anchor|seller_tag|details>,"value":"up"|"down"}
 {"op":"move","target":<price|code|condition>,"value":<top-left|top-right|bottom-left|bottom-right>}
 {"op":"toggle","target":<condition|cta|anchor|details>,"value":"on"|"off"}
-{"op":"set_template","value":"classic"|"bold"}
+{"op":"set_template","value":"classic"|"bold"|"studio"}
 {"op":"rewrite_caption","target":"ig"|"tiktok"|"all","value":"<instruction>"}
 {"op":"crop","target":"<photo number>","value":<center|top|bottom|left|right>}
 Return JSON only: {"ops": [...]} or, if the request cannot be expressed with these,

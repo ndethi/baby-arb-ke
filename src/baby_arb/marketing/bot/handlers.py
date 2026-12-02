@@ -26,15 +26,19 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
 from telegram.error import NetworkError
 from telegram.ext import Application, ContextTypes
 
+from baby_arb.marketing import inventory as inv
 from baby_arb.marketing import pipeline as pl
+from baby_arb.marketing import sellers
 from baby_arb.marketing.bot.auth import Access
 from baby_arb.marketing.bot.cards import HELP, Album, Out, Text, step_messages
 from baby_arb.marketing.bot.send import telegram_copy
 from baby_arb.marketing.calendar import CONTENT_KINDS, CalendarConfig, format_week, week_view
 from baby_arb.marketing.lookup import LookupResult
+from baby_arb.marketing.publish import MetaClient
 from baby_arb.marketing.recall import RecallCheck
 from baby_arb.marketing.render.static import RenderError
 from baby_arb.marketing.tick import Notifier, tick
+from baby_arb.marketing.tiktok import TikTokClient
 from baby_arb.posting.store import get_flag, set_flag
 from baby_arb.posting.tables import utcnow
 
@@ -46,9 +50,13 @@ ALBUM_WAIT_SECONDS = 2.0
 TICK_SECONDS = 300
 CODE = r"([PLC]-\d{4})"
 _MOVE = re.compile(rf"^move\s+{CODE}\s+(.+)$", re.IGNORECASE)
-_SIMPLE = re.compile(rf"^(skip|posted|test|show)\s+{CODE}$", re.IGNORECASE)
+_SIMPLE = re.compile(rf"^(skip|posted|test|show|collected|back)\s+{CODE}$", re.IGNORECASE)
+ANSWERS = frozenset({"price", "title", "set_extra"})  # Need answers that go to pl.answer
+_LABEL = re.compile(rf"^label\s+{CODE}\b", re.IGNORECASE)
+_SOLD = re.compile(rf"^sold\s+{CODE}\s*(.*)$", re.IGNORECASE)
+_SELLER = re.compile(rf"^(seller|fee)\s+{CODE}\s*(.*)$", re.IGNORECASE)
 _SIMPLE_STEPS: dict[str, Callable[[pl.Context, str], str]] = {
-    "skip": pl.skip, "posted": pl.posted, "test": pl.mark_test,
+    "skip": pl.skip, "posted": pl.posted, "test": pl.mark_test, "collected": inv.collected,
 }
 
 
@@ -65,6 +73,9 @@ class BotDeps:
     completer: pl.Completer
     lookup: Callable[[str, str | None], LookupResult] | None = None
     recall: Callable[[str | None, str | None, str | None], RecallCheck] | None = None
+    meta: MetaClient | None = None  # Phase 3 publishing (None: slot reminders)
+    tiktok: TikTokClient | None = None  # TikTok inbox drafts (None: send the video)
+    reels: bool = False  # make the Reel MP4 after each preview and at publish time
     notifier_factory: Callable[[], Notifier] | None = None
     tick_enabled: bool = True
 
@@ -163,7 +174,11 @@ async def _respond(context: ContextTypes.DEFAULT_TYPE, deps: BotDeps, chat_id: i
     if isinstance(result, str):
         await send_outs(context, chat_id, [Text(result)])
         return
-    if isinstance(result, pl.Need) and result.what in {"price", "title"}:
+    if isinstance(result, inv.InventoryReply):
+        outs: list[Out] = [Album([result.image], caption="SOLD")] if result.image else []
+        await send_outs(context, chat_id, [*outs, Text(result.text, result.buttons)])
+        return
+    if isinstance(result, pl.Need) and result.what in ANSWERS:
         _set_await(deps, chat_id, user_id, result.what, result.code)
     elif isinstance(result, pl.Question):
         _set_await(deps, chat_id, user_id, "edit", result.code)
@@ -171,6 +186,25 @@ async def _respond(context: ContextTypes.DEFAULT_TYPE, deps: BotDeps, chat_id: i
         _set_await(deps, chat_id, user_id, None)
     if isinstance(result, pl.Need | pl.Blocked | pl.Preview | pl.Question):
         await send_outs(context, chat_id, step_messages(result))
+    if isinstance(result, pl.Preview) and deps.reels:
+        # ~20 s of video work: the preview goes first, the Reel follows.
+        context.application.create_task(_send_reel(context, deps, chat_id, result.code))
+
+
+async def _send_reel(context: ContextTypes.DEFAULT_TYPE, deps: BotDeps, chat_id: int,
+                     code: str) -> None:
+    """Make the round's Reel and send it; a failure is a message, never a crash."""
+    from baby_arb.marketing.render.reel import ReelError
+
+    try:
+        path = await asyncio.to_thread(_in_session, deps, "system",
+                                       lambda ctx: pl.make_reel(ctx, code))
+        await context.bot.send_video(chat_id, path.read_bytes(), caption=f"{code} · Reel",
+                                     supports_streaming=True)
+    except (pl.FlowError, ReelError, NetworkError, OSError) as exc:
+        logger.error("reel failed", code=code, error=str(exc))
+        await context.bot.send_message(chat_id, f"⚠️ {code}: no Reel this round ({exc}). "
+                                       "The stills are fine to approve.")
 
 
 # --------------------------------------------------------------------------- photos
@@ -209,6 +243,13 @@ async def _finish_album(context: ContextTypes.DEFAULT_TYPE, deps: BotDeps, chat_
         photos.append(bytes(await tg_file.download_as_bytearray()))
 
     caption: str = (entry["caption"] or "").strip()
+    if m := _LABEL.match(caption):  # a label photo for a listing in preview
+        code = m.group(1).upper()
+        await context.bot.send_message(chat_id, f"Reading the label for {code}…")
+        result: object = await run_flow(deps, str(user_id),
+                                        lambda ctx: pl.label(ctx, code, photos))
+        await _respond(context, deps, chat_id, user_id, result)
+        return
     content_kind: str | None = None
     post = re.match(r"^/post(?:@\w+)?\s+(\w+)\s*(.*)$", caption, re.IGNORECASE | re.DOTALL)
     if post:
@@ -243,10 +284,23 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         result: object = await run_flow(deps, actor, lambda ctx: pl.move(ctx, code, when))
         await _respond(context, deps, chat_id, user.id, result)
         return
+    if m := _SELLER.match(text):
+        verb, code, args = m.group(1).lower(), m.group(2).upper(), m.group(3)
+        step = sellers.seller_command if verb == "seller" else sellers.fee_command
+        result = await run_flow(deps, actor, lambda ctx: step(ctx, code, args))
+        await _respond(context, deps, chat_id, user.id, result)
+        return
+    if m := _SOLD.match(text):
+        code, args = m.group(1).upper(), m.group(2)
+        result = await run_flow(deps, actor, lambda ctx: inv.sold(ctx, code, args))
+        await _respond(context, deps, chat_id, user.id, result)
+        return
     if m := _SIMPLE.match(text):
         verb, code = m.group(1).lower(), m.group(2).upper()
         if verb == "show":
             result = await run_flow(deps, actor, lambda ctx: pl.show(ctx, code))
+        elif verb == "back":
+            result = await run_flow(deps, actor, lambda ctx: inv.back(ctx, code, deps.meta))
         else:
             fn = _SIMPLE_STEPS[verb]
             result = await run_flow(deps, actor, lambda ctx: fn(ctx, code))
@@ -257,7 +311,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not pending or not pending.get("what"):
         return
     what, code = pending["what"], pending.get("code") or ""
-    if what in {"price", "title"}:
+    if what in ANSWERS:
         result = await run_flow(deps, actor, lambda ctx: pl.answer(ctx, code, what, text))
     elif what == "edit":
         await context.bot.send_message(chat_id, f"Editing {code}…")
@@ -270,7 +324,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         result = await run_flow(deps, actor, lambda ctx: pl.move(ctx, code, text))
     else:
         return
-    if isinstance(result, Text) and what in {"price", "title", "edit"}:
+    if isinstance(result, Text) and what in {*ANSWERS, "edit"}:
         await send_outs(context, chat_id, [result])  # keep waiting for a usable answer
         return
     await _respond(context, deps, chat_id, user.id, result)
@@ -296,9 +350,11 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     actor, uid = str(query.from_user.id), query.from_user.id
     result: object
     if action == "approve":
-        result = await run_flow(deps, actor, lambda ctx: pl.approve(ctx, code))
-    elif action == "now":
-        result = await run_flow(deps, actor, lambda ctx: pl.approve(ctx, code, now=True))
+        result = await run_flow(deps, actor, lambda ctx: pl.approve(ctx, code, checked=True))
+    elif action in ("now", "nowc"):
+        checked = action == "nowc"  # "⏩ Now (checked)" on a preview with an open review
+        result = await run_flow(deps, actor,
+                                lambda ctx: pl.approve(ctx, code, now=True, checked=checked))
         await _respond(context, deps, chat_id, uid, result)
         await run_tick(deps)
         return
@@ -316,8 +372,9 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     elif action == "move":
         _set_await(deps, chat_id, uid, "move", code)
         result = Text(f"{code}: when? e.g. 'fri 19:00', 'tomorrow 12:30', '2026-12-01 19:00'")
-    elif action == "skip":
-        result = await run_flow(deps, actor, lambda ctx: pl.skip(ctx, code))
+    elif action in ("skip", "skipc"):
+        checked = action == "skipc"
+        result = await run_flow(deps, actor, lambda ctx: pl.skip(ctx, code, checked=checked))
     elif action == "override":
         result = await run_flow(deps, actor, lambda ctx: pl.override(ctx, code))
     elif action == "posted":
@@ -326,6 +383,15 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         result = await run_flow(deps, actor, lambda ctx: pl.use_price_ref(ctx, code))
     elif action == "reslot":
         result = await run_flow(deps, actor, lambda ctx: pl.reslot(ctx, code))
+    elif action == "sold":
+        result = await run_flow(deps, actor, lambda ctx: inv.sold(ctx, code))
+    elif action == "soldfb":
+        result = await run_flow(deps, actor,
+                                lambda ctx: inv.mark_facebook_sold(ctx, deps.meta, code))
+    elif action == "collected":
+        result = await run_flow(deps, actor, lambda ctx: inv.collected(ctx, code))
+    elif action == "back":
+        result = await run_flow(deps, actor, lambda ctx: inv.back(ctx, code, deps.meta))
     else:
         return
     await _respond(context, deps, chat_id, uid, result)
@@ -391,6 +457,19 @@ async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     await msg.reply_text("Cancelled.")
 
 
+async def stock_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/stock: live listings with days since posting, and sold awaiting collection."""
+    if update.effective_message is None:
+        return
+    deps = deps_of(context)
+
+    def build() -> str:
+        with Session(deps.engine) as session:
+            return inv.stock(session, utcnow())
+
+    await update.effective_message.reply_text(await asyncio.to_thread(build))
+
+
 async def pause_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """/pause and /resume: stop or start scheduled messages."""
     msg = update.effective_message
@@ -411,7 +490,9 @@ def _tick_once(deps: BotDeps) -> list[str]:
         return []
     cfg = deps.load_cfg()
     with Session(deps.engine) as session:
-        return tick(session, cfg, deps.notifier_factory(), deps.ops_chat_id, utcnow())
+        return tick(session, cfg, deps.notifier_factory(), deps.ops_chat_id, utcnow(),
+                    meta=deps.meta, assets_dir=deps.assets_dir, reels=deps.reels,
+                    tiktok=deps.tiktok)
 
 
 async def run_tick(deps: BotDeps) -> list[str]:

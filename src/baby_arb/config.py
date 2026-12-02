@@ -56,6 +56,14 @@ class Settings(BaseSettings):
     meta_ig_user_id: str | None = None
     meta_system_user_token: str | None = None
     meta_ad_account_id: str | None = None
+    # Phase 3: publish approved slots to IG + the Page. Off: slot reminders as before.
+    meta_publish_enabled: bool = False
+    # TikTok drafts (marketing/tiktok.py): the clean video goes to the TikTok inbox.
+    tiktok_client_key: str | None = None
+    tiktok_client_secret: str | None = None
+    tiktok_redirect_uri: str = "https://ndethi.github.io/baby-arb-ke/site/tiktok-callback.html"
+    tiktok_token_file: str = "data/cache/tiktok_token.json"  # gitignored; refresh token rotates
+    tiktok_drafts_enabled: bool = False
 
     llm_provider: str = "openrouter"  # openrouter | nvidia
     llm_model: str = "nvidia/nemotron-3.5-super-vl:free"

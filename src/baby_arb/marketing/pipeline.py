@@ -7,8 +7,9 @@ messages. Hard rules enforced here:
   changes it; the pricing check only adds a warning.
 - BLOCK can never be approved and stops the flow before any render.
 - REVIEW (including "recall not checked") renders straight to the preview with
-  the reasons as a warning; the admin's Approve is the explicit override and
-  is recorded on the verdict (`override_by`).
+  the reasons as a warning; the admin's "✅ Approve (checked)" is the explicit
+  override and is recorded on the verdict (`override_by`). ⏩ Now and ⏭ Skip
+  refuse while a review is open.
 - A `#test` tag (or `mark_test`) flags a listing as a test so reports and
   later phases can leave it out.
 - Phase 2 identify: when the admin gives no item name, the photos are read
@@ -52,6 +53,7 @@ from baby_arb.marketing.calendar import (
 from baby_arb.marketing.identify import CATEGORIES, Identification, identify
 from baby_arb.marketing.intake import (
     MAX_PHOTOS,
+    MIN_PRICE,
     ParsedLine,
     parse_line,
     parse_price,
@@ -63,6 +65,7 @@ from baby_arb.marketing.recall import RecallCheck
 from baby_arb.marketing.render.layout import TEMPLATE_VERSION, Layout, dump_layout, load_layout
 from baby_arb.marketing.render.static import ListingView, RenderResult, render_listing
 from baby_arb.marketing.states import move_listing, move_schedule
+from baby_arb.marketing.tiktok import TIKTOK_VIDEO
 from baby_arb.posting.screen import screen
 from baby_arb.posting.store import next_code
 from baby_arb.posting.tables import (
@@ -92,7 +95,7 @@ class Need:
     """The flow is waiting for the admin."""
 
     code: str
-    what: Literal["price", "title"]
+    what: Literal["price", "title", "set_extra"]
     message: str
 
 
@@ -205,6 +208,7 @@ def _view(listing: Listing) -> ListingView:
         seller=listing.kind == "seller",
         content=listing.kind == "content",
         chips=image_chips(listing) if listing.kind != "content" else (),
+        title=listing.title,
     )
 
 
@@ -220,11 +224,24 @@ def _caption_input(listing: Listing) -> cap.CaptionInput:
         seller=listing.kind == "seller",
         content_kind=_content_kind(listing),
         facts=caption_facts(listing),
+        separately=separately(listing),
     )
 
 
+def separately(listing: Listing) -> tuple[tuple[str, int], ...]:
+    """A set's other prices (from the admin's line), minus the headline one."""
+    pairs = [(str(label), int(amount)) for label, amount
+             in details_of(listing).get("price_list") or []]
+    if listing.price is not None:
+        for i, (_, amount) in enumerate(pairs):
+            if amount == listing.price:
+                del pairs[i]
+                break
+    return tuple(pairs)
+
+
 CAPTION_FACT_MAX = 60
-CAPTION_FACTS = 5
+CAPTION_FACTS = 8
 # Facts worth a sticker on the photo, in this order.
 CHIP_LABELS = ("age", "size", "folded", "weight", "batter", "feature", "material")
 
@@ -349,8 +366,14 @@ def intake(
             ref_new_price=parsed.ref_new_price,
             created_by=ctx.actor,
         )
+        if parsed.kind == "seller":
+            from baby_arb.marketing.sellers import create_seller  # sellers imports pipeline
+
+            listing.seller_id = create_seller(ctx.session, parsed.seller_name).id
     listing.layout = dump_layout(Layout(photo_order=list(range(1, len(photos) + 1))))
     listing.is_test = is_test
+    if content_kind is None and parsed.price_list:
+        _set_details(listing, price_list=[list(p) for p in parsed.price_list])
     ctx.session.add(listing)
     ctx.session.flush()
     _save_photos(ctx, code, photos)
@@ -368,9 +391,20 @@ def answer(ctx: Context, code: str, what: str, text: str) -> Step:
     listing = get_listing(ctx.session, code)
     if listing.status != "INTAKE":
         raise FlowError(f"{listing.code} is past intake ({listing.status}).")
+    if what == "set_extra":
+        extra = _unlisted_brand(listing)
+        if extra is None:
+            raise FlowError(f"Nothing to answer for {what}.")
+        _set_details(listing, extra_answered=[*details_of(listing).get("extra_answered", []),
+                                              extra])
+        if text.strip().lower() not in NO_WORDS:
+            add_set_item(listing, extra, text.strip())
+        ctx.session.add(listing)
+        ctx.session.commit()
+        return advance(ctx, code)
     if what == "price":
         price = parse_price(text.split()[0]) if text.split() else None
-        if price is None:
+        if price is None or price < MIN_PRICE:
             raise FlowError("Reply with the price only, e.g. 2000 or 2.5k.")
         listing.price, listing.price_source = price, "admin"
     elif what == "title":
@@ -409,23 +443,66 @@ def override(ctx: Context, code: str) -> Step:
     return advance(ctx, code)
 
 
+def brand_from_title(title: str) -> str:
+    """The brand at the start of a typed name: "Dr Brown's bottles" -> "Dr. Brown".
+
+    A short first word ("Dr", "Mr", "St") joins the next one; a trailing "'s" goes.
+    """
+    words = title.split()
+    first = words[0]
+    if len(first.rstrip(".")) <= 3 and first[:1].isupper() and len(words) > 1:
+        first = f"{first.rstrip('.')}. {words[1]}"
+    return re.sub(r"['\u2019]s$", "", first)
+
+
 def _recall_brand(listing: Listing) -> str | None:
-    """Brand to check: from the photos, else the first word of an admin-typed title."""
+    """Brand to check: from the photos, else the start of an admin-typed title."""
     if listing.brand:
         return listing.brand
     if listing.model_source == "admin" and listing.title:
-        return listing.title.split()[0]
+        return brand_from_title(listing.title)
     return None
 
 
+def identified_parts(listing: Listing) -> list[dict[str, Any]]:
+    """Every product the photos showed, unless the admin's own title replaced that reading."""
+    found = details_of(listing).get("identify") or {}
+    if listing.model_source == "admin" and listing.title != found.get("title"):
+        return []  # the admin's words replaced the model's reading
+    parts: list[dict[str, Any]] = found.get("parts") or []
+    return parts
+
+
+def set_parts(listing: Listing) -> list[dict[str, Any]]:
+    """The products of a set (empty for a single item)."""
+    parts = identified_parts(listing)
+    return parts if len(parts) > 1 else []
+
+
+RECALL_ORDER = {"recalled": 3, "possible": 2, "unknown": 1, "clear": 0}
+
+
 def _recall_status(ctx: Context, listing: Listing) -> str | None:
-    """Run the recall check once per brand/model/title; None when not configured."""
+    """Run the recall check once per brand/model/title (per product for a set).
+
+    The worst result wins. None when no recall check is configured.
+    """
     if ctx.recall is None:
         return None
-    key = [_recall_brand(listing), listing.model, listing.title]
+    parts = set_parts(listing)
+    label = details_of(listing).get("label") or {}
+    keys = ([[pt.get("brand"), pt.get("model_number") or pt.get("model"), pt.get("title")]
+             for pt in parts] if parts
+            else [[_recall_brand(listing), label.get("model_number") or listing.model,
+                   listing.title]])
     saved = details_of(listing).get("recall")
-    if not saved or saved.get("key") != key:
-        saved = {**ctx.recall(*key).to_json(), "key": key}
+    if not saved or saved.get("key") != keys:
+        checks = [ctx.recall(*k).to_json() for k in keys]
+        worst = max(checks, key=lambda c: RECALL_ORDER.get(c["status"], 1))
+        detail = worst["detail"] if len(checks) == 1 else "; ".join(
+            f"{k[2] or k[0] or 'item'}: {c['detail']}" for k, c in zip(keys, checks, strict=True))
+        saved = {"status": worst["status"], "detail": detail,
+                 "matches": [m for c in checks for m in c["matches"]], "key": keys}
         _set_details(listing, recall=saved)
         ctx.session.add(listing)
     status: str = saved["status"]
@@ -435,7 +512,8 @@ def _recall_status(ctx: Context, listing: Listing) -> str | None:
 def _screen(ctx: Context, listing: Listing) -> SafetyVerdictRow:
     # Our wording for a category key (e.g. "push walker"), never the model's.
     category = CATEGORIES.get(listing.category or "", listing.category)
-    result = screen(listing.title, listing.condition_note, category,
+    part_words = [CATEGORIES.get(pt.get("category") or "", "") for pt in set_parts(listing)]
+    result = screen(listing.title, listing.condition_note, category, *part_words,
                     recall=_recall_status(ctx, listing))
     reasons = [f"recalled ({details_of(listing)['recall']['detail']})" if r == "recalled" else r
                for r in result.reasons]
@@ -463,12 +541,22 @@ def advance(ctx: Context, code: str) -> Step:
     if listing.status == "INTAKE":
         if listing.kind != "content":
             if listing.price is None:
+                if price_list := details_of(listing).get("price_list"):
+                    options = " · ".join(f"{label} {amount:,}" for label, amount in price_list)
+                    return Need(code, "price", f"{code}: several prices in the line ({options}). "
+                                "Which is the price on the graphic? Reply with the number, e.g. "
+                                f"{price_list[-1][1]}. The others go in the caption as "
+                                "'also sold separately'.")
                 return Need(code, "price", f"{code}: what's the price? Reply with a number, "
                             "e.g. 2000. I never guess prices.")
             if not listing.title:
                 need = _identify_once(ctx, listing)
                 if need is not None:
                     return need
+            if (extra := _unlisted_brand(listing)) is not None:
+                return Need(code, "set_extra", f"{code}: I also see {extra} on the photos. Is "
+                            "it part of this set? Reply with what it is (e.g. "
+                            f"'{extra} bottle warmer'), or 'no'.")
             _lookup_once(ctx, listing)
             verdict = _screen(ctx, listing)
             if verdict.verdict == "BLOCK":
@@ -484,6 +572,7 @@ def advance(ctx: Context, code: str) -> Step:
 
 # --------------------------------------------------------------------------- identify
 
+NO_WORDS = frozenset({"no", "n", "nope", "hapana", "skip", "none"})
 YES_WORDS = frozenset({"yes", "y", "yep", "yeah", "correct", "right", "ndio", "sawa", "ok"})
 
 
@@ -497,7 +586,14 @@ def _identify_once(ctx: Context, listing: Listing) -> Need | None:
         found = {"title": ident.title, "confidence": ident.confidence, "auto": ident.auto,
                  "category": ident.category, "brand": ident.brand, "model": ident.model,
                  "age_range": ident.age_range, "degraded": ident.degraded,
-                 "reason": ident.reason}
+                 "reason": ident.reason,
+                 "parts": [{"brand": pt.brand, "model": pt.model, "category": pt.category,
+                            "item_name": pt.item_name, "title": pt.title,
+                            "model_number": pt.model_number,
+                            "manufacture_date": pt.manufacture_date,
+                            "printed": [list(f) for f in pt.printed]}
+                           for pt in ident.parts],
+                 "unlisted_brands": ident.unlisted_brands}
         _set_details(listing, identify=found)
         if not ident.degraded:
             listing.brand, listing.model = ident.brand, ident.model
@@ -521,6 +617,45 @@ def _identify_once(ctx: Context, listing: Listing) -> Need | None:
                 "'Graco FastAction Fold stroller'.")
 
 
+def _unlisted_brand(listing: Listing) -> str | None:
+    """The next brand read on the photos that no product accounts for (not yet answered)."""
+    data = details_of(listing)
+    answered = {b.lower() for b in data.get("extra_answered") or []}
+    for brand in (data.get("identify") or {}).get("unlisted_brands") or []:
+        if brand.lower() not in answered:
+            return str(brand)
+    return None
+
+
+def add_set_item(listing: Listing, brand: str, text: str) -> None:
+    """The admin says the photos also show `text` (by `brand`): add it to the set."""
+    data = details_of(listing)
+    found = data.get("identify") or {}
+    parts = identified_parts(listing) or [{"brand": listing.brand, "model": listing.model,
+                                           "category": listing.category,
+                                           "item_name": listing.title, "title": listing.title}]
+    words = brand.lower().split()
+    named = text if all(w in text.lower() for w in words) else f"{brand} {text}"
+    parts.append({"brand": brand, "model": None, "category": "other", "item_name": named,
+                  "title": named, "printed": []})
+    listing.title = " & ".join(str(pt.get("title")) for pt in parts[:3] if pt.get("title"))
+    found.update(parts=parts, title=listing.title)
+    _set_details(listing, identify=found)
+
+
+def _photo_facts(listing: Listing) -> list[dict[str, Any]]:
+    """Facts printed on the item or box, as the vision model read them (source "photo")."""
+    parts = identified_parts(listing)
+    prefix = len(parts) > 1
+    out = []
+    for pt in parts:
+        name = pt.get("item_name") or pt.get("title") or ""
+        for label, value in pt.get("printed") or []:
+            out.append({"label": f"{name}: {label}" if prefix else label, "value": value,
+                        "source": "photo", "short": value if len(value) <= 24 else None})
+    return out
+
+
 def _lookup_once(ctx: Context, listing: Listing) -> None:
     """Look the item up online once, when a lookup is configured.
 
@@ -530,12 +665,29 @@ def _lookup_once(ctx: Context, listing: Listing) -> None:
     """
     if ctx.lookup is None or not listing.title or "lookup" in details_of(listing):
         return
-    if not listing.brand and listing.model_source != "admin":
+    parts = [pt for pt in set_parts(listing) if pt.get("brand")]
+    if not parts and not listing.brand and listing.model_source != "admin":
         _set_details(listing, lookup={"facts": [], "price_ref": None,
                                       "notes": ["no brand visible, so no online lookup"]})
+    elif parts and len(set_parts(listing)) > 1:
+        merged: dict[str, Any] = {"facts": [], "price_ref": None, "notes": []}
+        for pt in parts[:3]:  # one lookup per branded product of the set
+            found = ctx.lookup(pt["title"], pt["brand"]).to_json()
+            name = pt.get("item_name") or pt["title"]
+            merged["facts"] += [{**f, "label": f"{name}: {f['label']}"}
+                                for f in found["facts"][:3]]
+            merged["notes"] += found["notes"]
+        # No single "new in Nairobi" price exists for a set of different things.
+        _set_details(listing, lookup=merged)
     else:
-        result = ctx.lookup(listing.title, listing.brand)
+        result = ctx.lookup(listing.title, _recall_brand(listing))
         _set_details(listing, lookup=result.to_json())
+    photo = _photo_facts(listing)
+    if photo:
+        found = details_of(listing).get("lookup") or {"facts": [], "price_ref": None, "notes": []}
+        have = {f["label"].lower() for f in photo}
+        found["facts"] = photo + [f for f in found["facts"] if f["label"].lower() not in have]
+        _set_details(listing, lookup=found)
     ctx.session.add(listing)
     ctx.session.commit()
 
@@ -551,6 +703,9 @@ def _info_lines(listing: Listing) -> list[str]:
     for note in (details_of(listing).get("lookup") or {}).get("notes") or []:
         if note.startswith("no brand"):
             lines.append(f"Online lookup skipped: {note}. Edit 'title <brand model>' to add it.")
+    if lbl := details_of(listing).get("label"):
+        made = f", made {lbl['manufacture_date']}" if lbl.get("manufacture_date") else ""
+        lines.append(f"Label: model {lbl['model_number']}{made}.")
     recall = details_of(listing).get("recall")
     if recall:
         mark = {"clear": "\N{WHITE HEAVY CHECK MARK}", "recalled": "\N{NO ENTRY}"}.get(
@@ -664,6 +819,14 @@ def _preview(ctx: Context, listing: Listing, assets: list[Path], slot_line: str,
                         + ". Approve confirms you checked it.")
     if listing.is_test:
         warnings.insert(0, "TEST drop: not a real listing.")
+    if needs_label(ctx.session, listing):
+        warnings.append(f"Send a photo of the label (model number / date), captioned 'label "
+                        f"{listing.code}', so I can check recalls for the exact model.")
+    if listing.kind == "seller":
+        from baby_arb.marketing.sellers import missing, needs_line
+
+        if gaps := missing(ctx.session, listing):
+            warnings.append(needs_line(listing.code, gaps))
     return Preview(
         code=listing.code,
         round=listing.round,
@@ -776,32 +939,50 @@ def _drop_schedule(ctx: Context, code: str, note: str) -> None:
         move_schedule(ctx.session, row, "SKIPPED", ctx.actor, note)
 
 
-def _check_approvable(ctx: Context, listing: Listing) -> None:
+def _check_approvable(ctx: Context, listing: Listing, checked: bool = False) -> None:
+    """Refuse a listing that can't be approved yet.
+
+    Args:
+        checked: the admin pressed the labelled "✅ Approve (checked)" (or `mkt approve`
+            without --now). Only that clears an open REVIEW; ⏩ Now and ⏭ Skip never
+            do, so a possible recall can't go live from a tap that didn't say so.
+    """
     if listing.status != "PREVIEW":
         raise FlowError(f"{listing.code} is {listing.status}; only a preview can be approved.")
     if listing.kind == "content":
         return
     if listing.price is None:
         raise FlowError(f"{listing.code} has no price.")
+    if listing.kind == "seller":
+        from baby_arb.marketing.sellers import missing, needs_line
+
+        if gaps := missing(ctx.session, listing):
+            raise FlowError(needs_line(listing.code, gaps))
     verdict = latest_verdict(ctx.session, listing.code)
     if verdict is None:
         raise FlowError(f"{listing.code} has not been safety screened.")
     if verdict.verdict == "BLOCK":
         raise FlowError(f"{listing.code} is BLOCKED and can never be approved.")
     if verdict.verdict == "REVIEW" and not verdict.override_by:
-        # Approving (or skipping into APPROVED) is the admin's explicit check.
-        verdict.override_by = ctx.actor
+        if not checked:
+            reasons = "; ".join(review_reasons(verdict)) or "safety review"
+            raise FlowError(f"{listing.code} has an open safety review ({reasons}). "
+                            "Check it, then tap ✅ Approve (checked).")
+        verdict.override_by = ctx.actor  # the labelled Approve is the explicit override
         ctx.session.add(verdict)
 
 
-def approve(ctx: Context, code: str, now: bool = False) -> str:
+def approve(ctx: Context, code: str, now: bool = False, checked: bool | None = None) -> str:
     """✅ Approve (proposed slot) or ⏩ Now. Returns the confirmation text.
+
+    `checked` (default: True for Approve, False for Now) says the admin pressed a
+    button labelled "(checked)", which is what clears an open safety review.
 
     Raises:
         FlowError: not approvable (BLOCK, un-overridden REVIEW, no slot...).
     """
     listing = get_listing(ctx.session, code)
-    _check_approvable(ctx, listing)
+    _check_approvable(ctx, listing, checked=(not now) if checked is None else checked)
     row = active_schedule(ctx.session, listing.code)
     if now:
         if row is None:
@@ -825,15 +1006,17 @@ def approve(ctx: Context, code: str, now: bool = False) -> str:
     return f"✅ {listing.code} approved and queued for {local:%a %d %b %H:%M}."
 
 
-def skip(ctx: Context, code: str) -> str:
+def skip(ctx: Context, code: str, checked: bool = False) -> str:
     """⏭ Skip: keep (or make) the listing APPROVED with no slot.
+
+    From a preview with an open safety review only "⏭ Skip (checked)" (checked=True) works.
 
     Raises:
         FlowError: wrong status.
     """
     listing = get_listing(ctx.session, code)
     if listing.status == "PREVIEW":
-        _check_approvable(ctx, listing)
+        _check_approvable(ctx, listing, checked=checked)
         _drop_schedule(ctx, listing.code, "skip")
         move_listing(ctx.session, listing, "APPROVED", ctx.actor, "skip: no slot")
     elif listing.status == "SCHEDULED":
@@ -944,14 +1127,151 @@ def posted(ctx: Context, code: str) -> str:
     return f"📣 {listing.code} marked posted. It's live."
 
 
+def make_reel(ctx: Context, code: str) -> Path:
+    """The Reel MP4 for the listing's latest round (made once per round, ~20 s).
+
+    Raises:
+        FlowError: no rendered TikTok frames.
+        ReelError: the video could not be made.
+    """
+    return reel_for(ctx.session, get_listing(ctx.session, code), ctx.assets_dir)
+
+
+def reel_for(session: Session, listing: Listing, assets_dir: Path) -> Path:
+    """make_reel without a Context (the calendar tick uses it)."""
+    return _video_for(session, listing, assets_dir, clean=False)
+
+
+def tiktok_video_for(session: Session, listing: Listing, assets_dir: Path) -> Path:
+    """The TikTok upload: like the Reel, without the logo or the end card.
+
+    TikTok's content-sharing guidelines rule out logos, watermarks and promotional
+    text on content shared through its API; "DM to buy" goes in the caption.
+    """
+    return _video_for(session, listing, assets_dir, clean=True)
+
+
+def _video_for(session: Session, listing: Listing, assets_dir: Path, clean: bool) -> Path:
+    from baby_arb.marketing.render.reel import render_reel
+    from baby_arb.marketing.render.static import clean_chrome_path, end_card_path, layer_paths
+
+    asset = TIKTOK_VIDEO if clean else "reel"
+    rows = session.exec(select(Render).where(
+        Render.listing_code == listing.code, Render.round == listing.round)).all()
+    made = next((r for r in rows if r.asset == asset and Path(r.path).is_file()), None)
+    if made is not None:
+        return Path(made.path)
+    stills = sorted((r for r in rows if re.fullmatch(r"tiktok_\d+", r.asset)),
+                    key=lambda r: int(r.asset.split("_")[1]))
+    if not stills:
+        raise FlowError(f"{listing.code} has no TikTok frames to make a video from.")
+    shots: list[Path | tuple[Path, Path, Path]] = []
+    for r in stills:
+        base, chrome, text = layer_paths(Path(r.path))
+        if clean:
+            chrome = clean_chrome_path(Path(r.path))
+        # Studio frames have layers (text slides in over a zooming photo).
+        layers = (base, chrome, text)
+        shots.append(layers if all(p.is_file() for p in layers) else Path(r.path))
+    end = end_card_path(Path(stills[0].path).parent)
+    if end.is_file() and not clean:
+        shots.append(end)
+    name = "tiktok.mp4" if clean else "reel.mp4"
+    out = render_reel(shots, assets_dir / "ready" / listing.code / f"r{listing.round}" / name)
+    session.add(Render(listing_code=listing.code, round=listing.round, asset=asset,
+                       path=str(out), template_version=stills[0].template_version))
+    session.commit()
+    return out
+
+
+NOT_IMAGES = frozenset({"reel", TIKTOK_VIDEO})  # videos never go in an image album
+
+
+# Recalls on these go by model number and date: ask for a photo of the label.
+LABEL_CATEGORIES = frozenset({"stroller", "high_chair", "carrier", "bouncer_rocker_swing",
+                              "push_walker", "bassinet", "playpen", "monitor"})
+
+
+def needs_label(session: Session, listing: Listing) -> bool:
+    """A label photo would settle the recall check (risky category, electric, or 'possible')."""
+    if listing.kind == "content" or (details_of(listing).get("label") or {}).get("model_number"):
+        return False
+    parts = identified_parts(listing)
+    if parts and all(pt.get("model_number") for pt in parts):
+        return False
+    categories = {listing.category, *(pt.get("category") for pt in parts)}
+    verdict = latest_verdict(session, listing.code)
+    reasons = json.loads(verdict.reasons) if verdict else []
+    recall = (details_of(listing).get("recall") or {}).get("status")
+    return bool(categories & LABEL_CATEGORIES) or "battery_or_heating" in reasons \
+        or recall == "possible"
+
+
+def label(ctx: Context, code: str, photos: list[bytes]) -> Step:
+    """A photo of the item's label: read the model number and date, re-check recalls.
+
+    Raises:
+        FlowError: wrong status, or no model number could be read.
+    """
+    listing = get_listing(ctx.session, code)
+    if listing.status not in {"PREVIEW", "EDITING"}:
+        raise FlowError(f"{listing.code} is {listing.status}; send the label while it's in "
+                        "preview.")
+    folder = ctx.assets_dir / "raw" / listing.code
+    folder.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for data in photos[:2]:
+        path = folder / f"label_{len(list(folder.glob('label_*'))) + 1:02d}.jpg"
+        path.write_bytes(data)
+        paths.append(path)
+    ident = ctx.identifier(paths) if ctx.identifier is not None else identify(paths,
+                                                                             ctx.completer)
+    found = next((pt for pt in ident.parts if pt.model_number), None)
+    number = found.model_number if found else None
+    if ident.degraded or not number:
+        raise FlowError(f"{listing.code}: I couldn't read a model number on that photo. Send a "
+                        "closer, sharp photo of the label or sticker, captioned "
+                        f"'label {listing.code}'.")
+    brand = (found.brand if found else None) or ident.brand
+    entry = {"brand": brand, "model_number": number,
+             "manufacture_date": found.manufacture_date if found else None}
+    parts = set_parts(listing)
+    if parts:  # put it on the product with that brand (else the first without a number)
+        target = next((pt for pt in parts if brand and pt.get("brand")
+                       and _same_brand(pt["brand"], brand)), None) or next(
+            (pt for pt in parts if not pt.get("model_number")), parts[0])
+        target["model_number"] = number
+        target["manufacture_date"] = entry["manufacture_date"]
+        found_all = details_of(listing).get("identify") or {}
+        found_all["parts"] = parts
+        _set_details(listing, identify=found_all)
+    _set_details(listing, label=entry)
+    verdict = _screen(ctx, listing)
+    if verdict.verdict == "BLOCK":
+        if listing.status == "PREVIEW":
+            move_listing(ctx.session, listing, "EDITING", ctx.actor, "label photo")
+        move_listing(ctx.session, listing, "BLOCKED", "system", verdict.reasons)
+        _drop_schedule(ctx, listing.code, "blocked")
+        ctx.session.commit()
+        return Blocked(listing.code, json.loads(verdict.reasons))
+    ctx.session.add(listing)
+    ctx.session.commit()
+    return show(ctx, listing.code)
+
+
+def _same_brand(a: str, b: str) -> bool:
+    na, nb = re.sub(r"[^a-z0-9]", "", a.lower()), re.sub(r"[^a-z0-9]", "", b.lower())
+    return bool(na and nb) and (na in nb or nb in na)
+
+
 def latest_assets(session: Session, code: str) -> list[Path]:
-    """Asset paths of the listing's latest round, feed first."""
+    """Image asset paths of the listing's latest round, feed first."""
     listing = get_listing(session, code)
     rows = session.exec(
         select(Render).where(Render.listing_code == listing.code, Render.round == listing.round)
         .order_by(col(Render.id))
     ).all()
-    return [Path(r.path) for r in rows]
+    return [Path(r.path) for r in rows if r.asset not in NOT_IMAGES]
 
 
 CLOSABLE = ("INTAKE", "SCREENED", "RENDERED", "PREVIEW", "EDITING", "APPROVED", "SCHEDULED")

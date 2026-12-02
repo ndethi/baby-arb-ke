@@ -25,8 +25,10 @@ from baby_arb.marketing.bot.send import OpsSender
 from baby_arb.marketing.calendar import load_config
 from baby_arb.marketing.llm import complete
 from baby_arb.marketing.lookup import make_lookup
+from baby_arb.marketing.publish import make_meta
 from baby_arb.marketing.recall import make_recall
 from baby_arb.marketing.render.static import render_listing
+from baby_arb.marketing.tiktok import make_tiktok
 from baby_arb.storage.db import get_engine
 
 HELP_TEXT = HELP
@@ -68,6 +70,9 @@ def make_deps(settings: Settings, access: Access, tick_enabled: bool = True) -> 
         notifier_factory=lambda: OpsSender(token, access),
         lookup=make_lookup(settings.brave_search_api_key, engine, settings.brave_daily_call_cap),
         recall=make_recall(),
+        meta=make_meta(settings),
+        tiktok=make_tiktok(settings),
+        reels=True,
         tick_enabled=tick_enabled,
     )
 
@@ -115,6 +120,7 @@ def build_application(
     app.add_handler(CommandHandler("help", help_command, filters=only_admins))
     app.add_handler(CommandHandler("week", h.week_command, filters=only_admins))
     app.add_handler(CommandHandler("slots", h.slots_command, filters=only_admins))
+    app.add_handler(CommandHandler("stock", h.stock_command, filters=only_admins))
     app.add_handler(CommandHandler("post", h.post_command, filters=only_admins))
     app.add_handler(CommandHandler("cancel", h.cancel_command, filters=only_admins))
     app.add_handler(CommandHandler(["pause", "resume"], h.pause_command, filters=only_admins))

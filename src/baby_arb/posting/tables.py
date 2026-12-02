@@ -229,3 +229,66 @@ class EditEvent(SQLModel, table=True):
     after: str | None = None
     parsed_by: str = Field(max_length=8)  # rules | model | admin
     at: datetime = Field(default_factory=utcnow)
+
+
+class Publication(SQLModel, table=True):
+    """One post on one platform (ENGINE_SPEC section 7, Phase 3)."""
+
+    __tablename__ = "publications"
+
+    id: int | None = Field(default=None, primary_key=True)
+    listing_code: str = Field(foreign_key="listings.code", index=True)
+    schedule_id: int | None = Field(default=None, foreign_key="schedule.id")
+    platform: str = Field(max_length=16)  # instagram | facebook | tiktok
+    kind: str = Field(max_length=16)  # feed | story | reel | draft (TikTok inbox)
+    post_id: str | None = None
+    url: str | None = None
+    status: str = Field(max_length=10)  # LIVE | FAILED | DELETED | WAITING (TikTok cap)
+    error: str | None = None
+    published_at: datetime = Field(default_factory=utcnow, sa_type=UTCDateTime)
+
+
+class Sale(SQLModel, table=True):
+    """One sale of a listing (ENGINE_SPEC section 7). No buyer details are stored."""
+
+    __tablename__ = "sales"
+
+    id: int | None = Field(default=None, primary_key=True)
+    listing_code: str = Field(foreign_key="listings.code", index=True)
+    price: int  # whole KES: the admin's figure, else the listed price
+    price_source: str = Field(max_length=8)  # admin | listing
+    channel: str | None = None  # e.g. instagram, whatsapp, walk-in
+    status: str = Field(max_length=10)  # SOLD | COLLECTED | CANCELLED
+    sold_by: str
+    fb_marked: bool = False  # SOLD line added to the Facebook caption
+    sold_at: datetime = Field(default_factory=utcnow, sa_type=UTCDateTime)
+    collected_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+
+
+class Seller(SQLModel, table=True):
+    """A parent selling through us (L-codes). Personal details are purged 30 days
+    after the sale (Kenya DPA 2019, ENGINE_SPEC section 2); the row stays."""
+
+    __tablename__ = "sellers"
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str | None = None
+    whatsapp: str | None = None  # +2547XXXXXXXX
+    consent_share: bool | None = None  # may buyers get the WhatsApp? None: not asked yet
+    created_at: datetime = Field(default_factory=utcnow, sa_type=UTCDateTime)
+    purge_after: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    purged_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+
+
+class SellerFee(SQLModel, table=True):
+    """Our listing fee for a seller listing, paid by M-Pesa."""
+
+    __tablename__ = "seller_fees"
+
+    id: int | None = Field(default=None, primary_key=True)
+    listing_code: str = Field(foreign_key="listings.code", index=True)
+    seller_id: int | None = Field(default=None, foreign_key="sellers.id")
+    fee: int  # whole KES, as the admin typed it
+    mpesa_ref: str = Field(max_length=12)
+    recorded_by: str
+    paid_at: datetime = Field(default_factory=utcnow, sa_type=UTCDateTime)

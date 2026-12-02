@@ -46,9 +46,11 @@ TEMPLATES_DIR = REPO_ROOT / "assets" / "templates"
 
 BASE_PX: dict[str, int] = {
     "price": 96, "code": 44, "condition": 44, "cta": 52, "anchor": 38, "seller_tag": 40,
-    "details": 34,
+    "details": 34, "title": 50,
 }
 MAX_CHIPS = 3
+# Template name -> file in assets/templates. classic and bold share one file.
+TEMPLATE_FILES: dict[str, str] = {"studio": "studio.html.j2"}
 MAX_CHIP_CHARS = 26
 STEP = 0.15
 
@@ -89,6 +91,7 @@ class ListingView:
     seller: bool = False
     content: bool = False  # C-code: no price, no buy CTA
     chips: tuple[str, ...] = ()  # short looked-up facts for the details strip
+    title: str | None = None  # item title; shown by the studio template
 
 
 @dataclass
@@ -205,6 +208,13 @@ def build_context(
         "seller": view.seller,
         "seller_tag_top": seller_tag_top,
         "cta_text": f"DM {view.code} to buy" if needs_cta else None,
+        # Studio template only (the classic template ignores these).
+        "fmt": fmt.name,
+        "title_text": view.title if view.title and (fmt.name != "tiktok" or first) else None,
+        "align": "right" if layout.position("price").endswith("right") else "left",
+        "scrim_bottom": round(fmt.height * (0.55 if fmt.name == "feed" else 0.5)),
+        "cta_gap": 18,
+        "layer": "all",
     }
 
 
@@ -247,6 +257,36 @@ def _render_one(
     return check_asset(measures, exp)
 
 
+LAYERS = ("base", "chrome", "text")
+
+
+def layer_paths(frame: Path) -> tuple[Path, Path, Path]:
+    """Where the video layers of a TikTok frame live: (photo, fixed chrome, text)."""
+    base, chrome, text = (frame.with_name(f"{frame.stem}_{layer}.png") for layer in LAYERS)
+    return base, chrome, text
+
+
+def clean_chrome_path(frame: Path) -> Path:
+    """The TikTok upload's chrome layer: the code without the logo (TikTok API rules)."""
+    return frame.with_name(f"{frame.stem}_chrome_clean.png")
+
+
+def end_card_path(frame_dir: Path) -> Path:
+    """The video's end card, next to the TikTok frames."""
+    return frame_dir / "end.png"
+
+
+def _shoot(page: Page, html: str, html_path: Path, out: Path, size: tuple[int, int],
+           transparent: bool = False) -> None:
+    """Screenshot a page without creative checks (video layers and end card)."""
+    html_path.write_text(html, encoding="utf-8")
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    page.goto(html_path.resolve().as_uri())
+    page.wait_for_load_state("load")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    page.screenshot(path=str(out), full_page=False, omit_background=transparent)
+
+
 def render_listing(
     view: ListingView,
     photos: dict[int, Path],
@@ -281,7 +321,7 @@ def render_listing(
             return render_listing(view, photos, layout, out_dir, browser=owned)
 
     env = _env()
-    template = env.get_template("listing.html.j2")
+    template = env.get_template(TEMPLATE_FILES.get(layout.template, "listing.html.j2"))
     result = RenderResult()
     work = out_dir / "_html"
     work.mkdir(parents=True, exist_ok=True)
@@ -310,6 +350,19 @@ def render_listing(
             html = template.render(**ctx)
             result.issues[name] = _render_one(page, html, work / f"{name}.html", out, exp)
             result.paths[name] = out
+            if fmt.name == "tiktok" and layout.template == "studio":
+                # Layers for the video: the photo zooms, the text slides in on top.
+                size = (fmt.width, fmt.height)
+                for layer, path in zip(LAYERS, layer_paths(out), strict=True):
+                    _shoot(page, template.render(**{**ctx, "layer": layer}),
+                           work / f"{name}_{layer}.html", path, size, layer != "base")
+                _shoot(page, template.render(**{**ctx, "layer": "chrome clean"}),
+                       work / f"{name}_chrome_clean.html", clean_chrome_path(out), size, True)
+        if layout.template == "studio":
+            ctx = build_context(view, layout, TIKTOK, photos[order[0]],
+                                layout.crops.get(order[0], "center"), True)
+            _shoot(page, template.render(**{**ctx, "fmt": "end"}), work / "end.html",
+                   end_card_path(out_dir / "tiktok"), (TIKTOK.width, TIKTOK.height))
     finally:
         page.close()
     return result

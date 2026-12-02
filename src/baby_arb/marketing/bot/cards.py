@@ -38,14 +38,18 @@ def preview_buttons(code: str, needs_check: bool = False,
                     price_ref: int | None = None) -> Buttons:
     """✅ Approve ✏️ Edit ❌ Reject / ⏩ Now 🕒 Move ⏭ Skip.
 
-    With open safety review reasons the approve label says the admin checked it.
+    With open safety review reasons the Approve, Now and Skip labels say the admin
+    checked it; only those buttons clear the review.
     """
     approve = "✅ Approve (checked)" if needs_check else "✅ Approve"
+    # Only a button that says "(checked)" clears an open review; nowc/skipc carry that.
+    now = ("⏩ Now (checked)", f"a:nowc:{code}") if needs_check else ("⏩ Now", f"a:now:{code}")
+    skip = (("⏭ Skip (checked)", f"a:skipc:{code}") if needs_check
+            else ("⏭ Skip", f"a:skip:{code}"))
     return [
         [(approve, f"a:approve:{code}"), ("✏️ Edit", f"a:edit:{code}"),
          ("❌ Reject", f"a:reject:{code}")],
-        [("⏩ Now", f"a:now:{code}"), ("🕒 Move", f"a:move:{code}"),
-         ("⏭ Skip", f"a:skip:{code}")],
+        [now, ("🕒 Move", f"a:move:{code}"), skip],
     ] + ([[(f"Use KES {price_ref:,} as 'new from'", f"a:useref:{code}")]] if price_ref else [])
 
 
@@ -97,6 +101,10 @@ Content post: /post teaser|tip|behind, then the album with one line.
 On a preview: ✅ Approve · ✏️ Edit (plain words) · ❌ Reject · ⏩ Now · 🕒 Move · ⏭ Skip
 
 move P-0007 fri 19:00 · skip P-0007 · posted P-0007 · test P-0007 · show P-0007
-/week  this week's slots      /slots  the calendar file
+sold P-0007 [price] [channel] · collected P-0007 · back P-0007 (sale fell through)
+Label photo (model number for recalls): send it with the caption  label P-0007
+Seller listings: seller L-0003 0712345678 yes (WhatsApp + may buyers get it) ·
+  fee L-0003 500 QAB12CD34E · seller L-0003 (what to tell a buyer)
+/stock  what's live and sold  /week  this week's slots      /slots  the calendar file
 /pause /resume  scheduled messages      /cancel  drop a pending question
 /ping  check the bot"""

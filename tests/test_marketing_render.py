@@ -113,9 +113,12 @@ def browser():
         pytest.skip(f"no browser: {exc}")
 
 
+CLASSIC = Layout(template="classic", photo_order=[1, 2, 3])
+
+
 def _render(browser, tmp_path, view, layout=None):
     photos = _photos(tmp_path / "photos")
-    return render_listing(view, photos, layout or Layout(photo_order=[1, 2, 3]),
+    return render_listing(view, photos, layout or CLASSIC,
                           tmp_path / "out", browser=browser)
 
 
@@ -138,14 +141,14 @@ def test_seller_render_clean(browser, tmp_path):
 
 
 def test_hidden_cta_is_reported(browser, tmp_path):
-    layout = Layout(photo_order=[1, 2, 3], toggles={"cta": False})
+    layout = Layout(template="classic", photo_order=[1, 2, 3], toggles={"cta": False})
     result = _render(browser, tmp_path, OWN, layout)
     assert any("call to action" in i for i in result.issues["feed"])
 
 
 def test_missing_photo_raises(browser, tmp_path):
     with pytest.raises(RenderError):
-        render_listing(OWN, {1: tmp_path / "nope.jpg"}, Layout(photo_order=[1]),
+        render_listing(OWN, {1: tmp_path / "nope.jpg"}, Layout(template="classic", photo_order=[1]),
                        tmp_path / "out", browser=browser)
 
 
@@ -186,10 +189,74 @@ def test_details_strip_renders_clean(browser, tmp_path):
 
 def test_details_strip_can_be_hidden_and_drops_long_chips(browser, tmp_path):
     view = ListingView("P-0009", 2000, chips=("x" * 40, "Piano keys"))
-    result = _render(browser, tmp_path, view, Layout(photo_order=[1, 2, 3],
+    result = _render(browser, tmp_path, view, Layout(template="classic", photo_order=[1, 2, 3],
                                                       toggles={"details": False}))
     html = (tmp_path / "out" / "_html" / "feed.html").read_text()
     assert 'data-el="details"' not in html and result.all_issues == []
     result = _render(browser, tmp_path, view)
     html = (tmp_path / "out" / "_html" / "feed.html").read_text()
     assert "x" * 40 not in html and "Piano keys" in html
+
+
+# --------------------------------------------------------------------------- studio template
+
+STUDIO = Layout(template="studio", photo_order=[1, 2, 3])
+TITLED = ListingView("P-0010", 5000, "A", "0m+", ref_new_price=9000, title="Dr. Brown's bottles (x4)",
+                     chips=("4 pack", "150 ml / 5 oz", "Level 1 slow flow"))
+
+
+@pytest.mark.parametrize("view", [TITLED, SELLER, OWN])
+def test_studio_renders_clean(browser, tmp_path, view):
+    result = _render(browser, tmp_path, view, STUDIO)
+    assert result.all_issues == []
+    assert Image.open(result.paths["story"]).size == (1080, 1920)
+    feed = (tmp_path / "out" / "_html" / "feed.html").read_text()
+    assert "babyReShop" in feed and f"DM {view.code} to buy" in feed
+
+
+def test_studio_title_only_on_first_tiktok_frame(browser, tmp_path):
+    _render(browser, tmp_path, TITLED, STUDIO)
+    html = {n: (tmp_path / "out" / "_html" / f"{n}.html").read_text()
+            for n in ("feed", "story", "tiktok_1", "tiktok_2")}
+    assert 'data-el="title"' in html["feed"] and 'data-el="title"' in html["story"]
+    assert 'data-el="title"' in html["tiktok_1"] and 'data-el="title"' not in html["tiktok_2"]
+    assert "Level 1 slow flow" in html["tiktok_2"] and "KES 5,000" not in html["tiktok_2"]
+
+
+def test_studio_long_title_and_right_align_stay_clean(browser, tmp_path):
+    view = ListingView("P-0011", 125000, "B", "0-36m", title="Very long stroller name " * 6,
+                       chips=("Folds one-hand", "Up to 22 kg", "Reversible seat"))
+    layout = Layout(template="studio", photo_order=[1, 2, 3],
+                    positions={"price": "bottom-right", "code": "top-right",
+                               "condition": "top-left"})
+    result = _render(browser, tmp_path, view, layout)
+    assert result.all_issues == []
+    assert "flex-end" in (tmp_path / "out" / "_html" / "feed.html").read_text()
+
+
+def test_studio_writes_video_layers_and_end_card(browser, tmp_path):
+    from baby_arb.marketing.render.static import end_card_path, layer_paths
+
+    result = _render(browser, tmp_path, TITLED, STUDIO)
+    for name in ("tiktok_1", "tiktok_2", "tiktok_3"):
+        base, chrome, text = layer_paths(result.paths[name])
+        assert Image.open(base).mode == "RGB" or Image.open(base).getchannel("A").getextrema()[0] == 255
+        for layer in (chrome, text):  # transparent pages
+            assert Image.open(layer).getchannel("A").getextrema()[0] == 0
+    assert end_card_path(result.paths["tiktok_1"].parent).is_file()
+    assert not any(k.endswith(("_base", "_text", "_chrome")) for k in result.paths)
+
+
+def test_classic_writes_no_video_layers(browser, tmp_path):
+    from baby_arb.marketing.render.static import end_card_path, layer_paths
+
+    result = _render(browser, tmp_path, OWN)
+    assert not layer_paths(result.paths["tiktok_1"])[0].exists()
+    assert not end_card_path(result.paths["tiktok_1"].parent).exists()
+
+
+def test_new_listings_default_to_studio_and_stored_layouts_keep_theirs():
+    from baby_arb.marketing.render.layout import dump_layout, load_layout
+
+    assert load_layout(None, [1]).template == "studio"
+    assert load_layout(dump_layout(CLASSIC), [1]).template == "classic"

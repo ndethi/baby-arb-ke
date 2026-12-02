@@ -27,6 +27,8 @@ bot_app = typer.Typer(help="Shop Telegram bot.")
 
 T = TypeVar("T")
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
+# `mkt publish` only posts what an admin already approved (and that isn't sold yet).
+PUBLISHABLE = frozenset({"APPROVED", "SCHEDULED", "LIVE"})
 
 
 def _run(fn: Callable[[Any], T]) -> T:
@@ -131,6 +133,208 @@ def mkt_test(code: str) -> None:
     _show(_run(lambda ctx: pl.mark_test(ctx, code)))
 
 
+@mkt_app.command("publish")
+def mkt_publish(
+    code: str,
+    allow_test: Annotated[bool, typer.Option(help="Also publish a test listing")] = False,
+    with_reel: Annotated[bool, typer.Option("--reel/--no-reel",
+                                            help="Also publish the Instagram Reel")] = True,
+) -> None:
+    """Publish a rendered listing to Instagram and the Page right now (outside the calendar).
+
+    For checks and one-offs: it does not change the listing's status. In normal use
+    approve with ⏩ Now and let the calendar tick publish.
+    """
+    from baby_arb.marketing import pipeline as pl
+    from baby_arb.marketing.publish import make_meta, publish_listing
+
+    meta = make_meta(get_settings())
+    if meta is None:
+        console.print("Publishing is off: set META_PUBLISH_ENABLED=true and the META_* values.")
+        raise typer.Exit(code=1)
+
+    def go(ctx: Any) -> str:
+        listing = pl.get_listing(ctx.session, code)
+        if listing.is_test and not allow_test:
+            raise pl.FlowError(f"{listing.code} is a test listing; add --allow-test.")
+        if listing.status not in PUBLISHABLE:
+            raise pl.FlowError(f"{listing.code} is {listing.status}; only an approved, "
+                               "scheduled or live listing can be published. Approve it first.")
+        reel = pl.make_reel(ctx, listing.code) if with_reel else None
+        result = publish_listing(ctx.session, meta, listing, None,
+                                 ctx.assets_dir / "ready" / listing.code / "publish", reel=reel)
+        lines = [f"{p.platform}: {p.url or p.post_id}" for p in result.live]
+        lines += [f"{k} FAILED: {v}" for k, v in result.failed.items()]
+        return "\n".join(lines) or "Already published."
+
+    _show(_run(go))
+
+
+@mkt_app.command("unpublish")
+def mkt_unpublish(code: str) -> None:
+    """Delete a listing's live posts (Page post and Instagram media) and mark them DELETED."""
+    from sqlmodel import select
+
+    from baby_arb.marketing import pipeline as pl
+    from baby_arb.marketing.publish import MetaError, make_meta
+    from baby_arb.posting.tables import Publication
+
+    meta = make_meta(get_settings())
+    if meta is None:
+        console.print("Publishing is off: set META_PUBLISH_ENABLED=true and the META_* values.")
+        raise typer.Exit(code=1)
+
+    def go(ctx: Any) -> str:
+        listing = pl.get_listing(ctx.session, code)
+        lines = []
+        for pub in ctx.session.exec(select(Publication).where(
+                Publication.listing_code == listing.code, Publication.status == "LIVE")).all():
+            try:
+                meta.delete(pub.post_id or "", pub.platform)
+                pub.status = "DELETED"
+                lines.append(f"{pub.platform}: deleted {pub.post_id}")
+            except MetaError as exc:
+                lines.append(f"{pub.platform}: not deleted ({exc}); delete {pub.url} by hand")
+            ctx.session.add(pub)
+        ctx.session.commit()
+        return "\n".join(lines) or "Nothing live."
+
+    _show(_run(go))
+
+
+@mkt_app.command("sold")
+def mkt_sold(code: str, args: Annotated[list[str] | None, typer.Argument(
+        help="Optional price and channel, e.g. 1800 whatsapp")] = None) -> None:
+    """Mark a listing sold (records the sale and makes the SOLD graphic)."""
+    from baby_arb.marketing import inventory as inv
+
+    reply = _run(lambda ctx: inv.sold(ctx, code, " ".join(args or [])))
+    _show(reply.text + (f"\nSOLD graphic: {reply.image}" if reply.image else ""))
+
+
+@mkt_app.command("seller")
+def mkt_seller(code: str, args: Annotated[list[str] | None, typer.Argument(
+        help="Optional name, phone and yes/no, e.g. 0712345678 yes")] = None) -> None:
+    """Set or show a seller listing's seller (WhatsApp and consent to share it)."""
+    from baby_arb.marketing import sellers
+
+    _show(_run(lambda ctx: sellers.seller_command(ctx, code, " ".join(args or []))))
+
+
+@mkt_app.command("fee")
+def mkt_fee(code: str, amount: str, mpesa_ref: str) -> None:
+    """Record our fee for a seller listing and its M-Pesa code."""
+    from baby_arb.marketing import sellers
+
+    _show(_run(lambda ctx: sellers.fee_command(ctx, code, f"{amount} {mpesa_ref}")))
+
+
+@mkt_app.command("collected")
+def mkt_collected(code: str) -> None:
+    """The buyer has the item: close the sale."""
+    from baby_arb.marketing import inventory as inv
+
+    _show(_run(lambda ctx: inv.collected(ctx, code)))
+
+
+@mkt_app.command("back")
+def mkt_back(code: str) -> None:
+    """The sale fell through: back on sale (Facebook caption restored)."""
+    from baby_arb.marketing import inventory as inv
+    from baby_arb.marketing.publish import make_meta
+
+    meta = make_meta(get_settings())
+    _show(_run(lambda ctx: inv.back(ctx, code, meta)))
+
+
+@mkt_app.command("stock")
+def mkt_stock() -> None:
+    """Live listings with days since posting, and sold awaiting collection."""
+    from baby_arb.marketing import inventory as inv
+    from baby_arb.posting.tables import utcnow
+    from baby_arb.storage.db import get_engine
+
+    with Session(get_engine(get_settings().database_url)) as session:
+        console.print(inv.stock(session, utcnow()), emoji=False)
+
+
+@mkt_app.command("reel")
+def mkt_reel(code: str) -> None:
+    """Make (or find) the Reel MP4 for a listing's latest round."""
+    from baby_arb.marketing import pipeline as pl
+
+    _show(str(_run(lambda ctx: pl.make_reel(ctx, code))))
+
+
+@mkt_app.command("tiktok-video")
+def mkt_tiktok_video(code: str) -> None:
+    """Make (or find) the clean TikTok video (no logo, no end card) for a listing."""
+    from baby_arb.marketing import pipeline as pl
+
+    _show(str(_run(lambda ctx: pl.tiktok_video_for(ctx.session, pl.get_listing(ctx.session, code),
+                                                   ctx.assets_dir))))
+
+
+@mkt_app.command("tiktok-login")
+def mkt_tiktok_login(
+    url: str = typer.Option(None, "--url", help="The address the TikTok callback page shows."),
+) -> None:
+    """Log in to TikTok: without --url prints the login link; with it, saves the token."""
+    from baby_arb.marketing.tiktok import TikTokClient, TikTokError, TokenStore
+
+    settings = get_settings()
+    if not (settings.tiktok_client_key and settings.tiktok_client_secret):
+        console.print("[red]TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET are not set in .env[/red]")
+        raise typer.Exit(code=1)
+    client = TikTokClient(settings.tiktok_client_key, settings.tiktok_client_secret,
+                          settings.tiktok_redirect_uri, TokenStore(Path(settings.tiktok_token_file)))
+    if not url:
+        console.print("Open this link, log in as @babyreshopke and allow access:\n")
+        console.print(client.start_login(), soft_wrap=True)
+        console.print("\nThen run: baby-arb mkt tiktok-login --url '<the address the page shows>'")
+        return
+    try:
+        token = client.finish_login(url)
+    except TikTokError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from None
+    console.print(f"Logged in to TikTok (scopes: {token.get('scope')}). "
+                  f"Token saved to {settings.tiktok_token_file}.")
+
+
+@mkt_app.command("tiktok-draft")
+def mkt_tiktok_draft(code: str) -> None:
+    """Send one listing's clean video to your TikTok inbox as a draft now (needs tiktok-login).
+
+    Works even while TIKTOK_DRAFTS_ENABLED is off (it's your explicit command), and
+    counts toward TikTok's 5 drafts a day. Nothing is posted publicly.
+    """
+    from baby_arb.marketing.tick import send_draft_now
+    from baby_arb.marketing.tiktok import TikTokClient, TikTokError, TokenStore
+    from baby_arb.posting.tables import utcnow
+    from baby_arb.storage.db import get_engine
+
+    settings = get_settings()
+    if not (settings.tiktok_client_key and settings.tiktok_client_secret):
+        console.print("[red]TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET are not set in .env[/red]")
+        raise typer.Exit(code=1)
+    client = TikTokClient(settings.tiktok_client_key, settings.tiktok_client_secret,
+                          settings.tiktok_redirect_uri, TokenStore(Path(settings.tiktok_token_file)))
+    with Session(get_engine(settings.database_url)) as session:
+        try:
+            publish_id = send_draft_now(session, code, client,
+                                        Path(settings.marketing_assets_dir), utcnow())
+        except TikTokError as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(code=1) from None
+    console.print(f"📥 {code.upper()}: sent to your TikTok inbox (publish id {publish_id}). "
+                  "Open TikTok's notification to finish the post.", emoji=False)
+    try:
+        console.print(f"TikTok status: {client.status(publish_id)}")
+    except TikTokError as exc:
+        console.print(f"[yellow]status check failed: {exc}[/yellow]")
+
+
 @mkt_app.command("render")
 def mkt_render(code: str) -> None:
     """Render the next round of a listing in preview."""
@@ -158,13 +362,18 @@ def mkt_approve(
     code: str,
     at: Annotated[str | None, typer.Option(help="Move first, e.g. 'fri 19:00'")] = None,
     now: Annotated[bool, typer.Option(help="Queue for immediate posting")] = False,
+    checked: Annotated[bool, typer.Option(
+        help="With --now: you checked the open safety review")] = False,
 ) -> None:
-    """Approve a preview into its slot (or --at a time, or --now)."""
+    """Approve a preview into its slot (or --at a time, or --now).
+
+    Approving into a slot counts as checking an open safety review; --now needs --checked.
+    """
     from baby_arb.marketing import pipeline as pl
 
     def go(ctx: Any) -> str:
         moved = pl.move(ctx, code, at) + "\n" if at else ""
-        return moved + pl.approve(ctx, code, now=now)
+        return moved + pl.approve(ctx, code, now=now, checked=checked or not now)
 
     _show(_run(go))
 
@@ -223,11 +432,15 @@ def cal_move(code: str, when: str) -> None:
 
 
 @cal_app.command("skip")
-def cal_skip(code: str) -> None:
+def cal_skip(
+    code: str,
+    checked: Annotated[bool, typer.Option(
+        help="From a preview: you checked the open safety review")] = False,
+) -> None:
     """Take a listing off the calendar; it stays APPROVED."""
     from baby_arb.marketing import pipeline as pl
 
-    _show(_run(lambda ctx: pl.skip(ctx, code)))
+    _show(_run(lambda ctx: pl.skip(ctx, code, checked=checked)))
 
 
 @cal_app.command("posted")
@@ -252,6 +465,11 @@ class PrintNotifier:
         """Print an album."""
         console.print(f"[dim]→ {chat_id}[/dim] album: {', '.join(p.name for p in paths)}")
         return []
+
+    def send_video(self, chat_id: int, path: Path, caption: str | None = None) -> dict[str, Any]:
+        """Print a video."""
+        console.print(f"[dim]→ {chat_id}[/dim] video: {path.name}")
+        return {}
 
 
 @cal_app.command("tick")
@@ -278,8 +496,15 @@ def cal_tick(
             console.print("[red]TELEGRAM_BOT_TOKEN is not set[/red]")
             raise typer.Exit(code=1)
         notifier = OpsSender(settings.telegram_bot_token, Access.from_settings(settings))
+    from baby_arb.marketing.publish import make_meta
+    from baby_arb.marketing.tiktok import make_tiktok
+
+    meta = None if dry_run else make_meta(settings)
+    tiktok = None if dry_run else make_tiktok(settings)
     with Session(get_engine(settings.database_url)) as session:
-        done = tick(session, load_config(), notifier, settings.telegram_ops_chat_id, utcnow())
+        done = tick(session, load_config(), notifier, settings.telegram_ops_chat_id, utcnow(),
+                    meta=meta, assets_dir=Path(settings.marketing_assets_dir),
+                    reels=not dry_run, tiktok=tiktok)
     for line in done:  # empty output when nothing happened (Hermes no_agent stays silent)
         console.print(line)
 
