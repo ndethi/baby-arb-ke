@@ -216,3 +216,19 @@ Answers to clarifying questions: graphics = upgrade the current look in-house (o
 **Outcome:** commit below.
 - Demo prep: added `baby-arb mkt tiktok-draft CODE` (tick.send_draft_now) to send one listing's clean video to the TikTok inbox on the admin's explicit command, so the review demo can show Login Kit + inbox upload without publishing to Facebook/Instagram. It works with TIKTOK_DRAFTS_ENABLED off (explicit command), counts toward and enforces the 5-a-day cap, and records the draft like queued ones.
 - Sandbox "demo" created on the developer app (Login Kit + Content Posting API, same redirect, video.upload only); the operator logs in as the target user. The production draft can't be saved until the demo video is uploaded, so it is kept open in its tab.
+
+## 2026-12-02 · Claude Code (claude-opus-5-5) · review fixes
+**Prompt** (verbatim):
+> write the PR review guides first and actually spin up a reviewer sub agent to approve them
+> yes go ahead with the fixes on #8
+
+**Decisions:**
+- A reviewer sub-agent (isolated worktree, read-only, nothing posted) reviewed PRs #2 to #10; GitHub can't approve a PR from its own author's account, so verdicts went into `docs/review/PR_REVIEW_GUIDES.md`. Six should-fix findings were re-checked in the code and fixed here, on the stack's top branch, so `main` never holds them once the stack merges together.
+- Open safety review: ⏩ Now and ⏭ Skip used to clear a REVIEW like ✅ Approve (checked). Now only a button that says "(checked)" clears it; with a review open the card shows "⏩ Now (checked)" / "⏭ Skip (checked)" (callbacks `nowc` / `skipc`). Rejected: refusing Now outright, which would leave no way to post a checked item now. CLI: `mkt approve --now --checked`, `cal skip --checked`.
+- Telegram sends raise `TelegramSendError` with the method and Telegram's description only; httpx errors (which quote the URL holding the bot token) are never chained. Existing bot logs were checked: no token in them.
+- Publishing: the permalink lookup after a post is created never raises (`_permalink`), so `_twice` only retries when nothing was published. Rejected: idempotency keys (Graph has none for these endpoints).
+- `mkt publish` only posts APPROVED, SCHEDULED or LIVE listings.
+- `#seller` name runs to a separator (`,;:|` or ` - `) or over the leading capitalised words, at most 4. When unsure, words go to the private name rather than the public notes; the admin sees and can fix the name on the seller card.
+- Recall: two or more shared words of a multi-word model name is "possible" (REVIEW), so a model-family recall isn't "clear". One shared word never counts.
+
+**Outcome:** six fix commits below, each with tests; review guide added. Left for later: the reviewer's nits (listed in the guide).
