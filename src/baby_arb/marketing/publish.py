@@ -114,9 +114,20 @@ class MetaClient:
         for i, pid in enumerate(photo_ids):
             data[f"attached_media[{i}]"] = f'{{"media_fbid":"{pid}"}}'
         post_id = str(self.call("POST", f"{self.page_id}/feed", data, as_page=True)["id"])
-        link = self.call("GET", post_id, {"fields": "permalink_url"},
-                         as_page=True).get("permalink_url")
-        return post_id, link
+        return post_id, self._permalink(post_id, "permalink_url", as_page=True)
+
+    def _permalink(self, object_id: str, field: str, as_page: bool = False) -> str | None:
+        """The public link of a post that already exists; None if Meta won't say.
+
+        Never raises: the post is live by now, and an error here must not make the
+        caller retry and post it a second time.
+        """
+        try:
+            link = self.call("GET", object_id, {"fields": field}, as_page=as_page).get(field)
+        except MetaError as exc:
+            log.warning("meta_permalink_failed", object_id=object_id, error=str(exc))
+            return None
+        return str(link) if link else None
 
     def _wait_ready(self, container: str, tries: int = 10) -> None:
         for _ in range(tries):
@@ -145,8 +156,7 @@ class MetaClient:
                                        "caption": caption})["id"])
         self._wait_ready(container)
         media_id = str(self.call("POST", f"{ig}/media_publish", {"creation_id": container})["id"])
-        link = self.call("GET", media_id, {"fields": "permalink"}).get("permalink")
-        return media_id, link
+        return media_id, self._permalink(media_id, "permalink")
 
     def edit_facebook_caption(self, post_id: str, message: str) -> None:
         """Replace a Page post's text (Instagram's API can't edit captions)."""
@@ -176,8 +186,7 @@ class MetaClient:
             raise MetaError(f"reel upload refused ({resp.status_code})")
         self._wait_ready(container, tries=REEL_WAIT_TRIES)
         media_id = str(self.call("POST", f"{ig}/media_publish", {"creation_id": container})["id"])
-        link = self.call("GET", media_id, {"fields": "permalink"}).get("permalink")
-        return media_id, link
+        return media_id, self._permalink(media_id, "permalink")
 
     def delete(self, object_id: str, platform: str) -> None:
         """Delete a Page post or Instagram media (used to clean up test posts)."""
@@ -225,6 +234,12 @@ class PublishResult:
 
 
 def _twice(fn: Callable[[], tuple[str, str | None]]) -> tuple[str, str | None]:
+    """Run a post function, retrying once on MetaError.
+
+    Safe only because every post function's last fallible step is the publish call
+    itself: the permalink lookup after it never raises (`_permalink`), so a retry
+    only happens when nothing was published.
+    """
     try:
         return fn()
     except MetaError as first:

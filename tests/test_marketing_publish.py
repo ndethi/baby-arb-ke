@@ -97,6 +97,33 @@ def test_facebook_post_attaches_uploaded_photos():
 
 
 @respx.mock
+def test_permalink_failure_never_reposts(db_engine, tmp_path):
+    """The post exists once the create call returns; a failed link lookup must not
+    make the retry publish it a second time."""
+    _page_token()
+    feed = respx.post(f"{GRAPH}/{PAGE}/feed").mock(
+        return_value=httpx.Response(200, json={"id": "111_9"}))
+    respx.get(f"{GRAPH}/111_9").mock(return_value=httpx.Response(
+        500, json={"error": {"message": "temporarily unavailable"}}))
+    from baby_arb.marketing.publish import _twice
+    client = _client()
+    assert _twice(lambda: client.facebook_post("caption", ["p1"])) == ("111_9", None)
+    assert feed.call_count == 1
+
+
+@respx.mock
+def test_instagram_permalink_failure_keeps_the_media_id():
+    respx.post(f"{GRAPH}/{IG}/media").mock(return_value=httpx.Response(200, json={"id": "c1"}))
+    respx.get(f"{GRAPH}/c1").mock(return_value=httpx.Response(
+        200, json={"status_code": "FINISHED"}))
+    pub = respx.post(f"{GRAPH}/{IG}/media_publish").mock(
+        return_value=httpx.Response(200, json={"id": "m1"}))
+    respx.get(f"{GRAPH}/m1").mock(side_effect=httpx.ConnectError("down"))
+    assert _client().instagram_post("cap", ["https://cdn/1"]) == ("m1", None)
+    assert pub.call_count == 1
+
+
+@respx.mock
 def test_instagram_carousel_waits_then_publishes():
     made = iter(["c1", "c2", "car"])
     media = respx.post(f"{GRAPH}/{IG}/media").mock(
