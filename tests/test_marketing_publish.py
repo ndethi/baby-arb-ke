@@ -260,6 +260,25 @@ def test_tick_publishes_due_slot_and_goes_live(db_engine, tmp_path, no_digests):
         assert tick(s, CFG, note, OPS, at + timedelta(minutes=5), meta=meta) == []
 
 
+def test_unexpected_publish_error_sends_files_now_not_two_hours_later(
+        db_engine, tmp_path, no_digests, monkeypatch):
+    def boom(*a, **kw):
+        raise KeyError("photo 2")
+    monkeypatch.setattr("baby_arb.marketing.publish.publish_listing", boom)
+    with Session(db_engine) as s:
+        code = _approved(s, tmp_path, WED)
+        note = FakeNotifier()
+        at = THU_SLOT + timedelta(minutes=1)
+        assert tick(s, CFG, note, OPS, at, meta=FakeMeta(), assets_dir=tmp_path / "a") == [
+            f"publish error {code}"]
+        texts = [t for k, t in note.sent if k == "text"]
+        assert any("Time to post" in t for t in texts)  # the reminder with the files
+        assert "publishing stopped with an error (KeyError" in texts[-1]
+        row = s.exec(select(ScheduleRow)).one()
+        assert row.status == "QUEUED" and row.reminded_at is not None  # claimed, no re-post
+        assert tick(s, CFG, note, OPS, at + timedelta(minutes=5), meta=FakeMeta()) == []
+
+
 def test_tick_falls_back_to_reminder_on_failure(db_engine, tmp_path, no_digests):
     with Session(db_engine) as s:
         code = _approved(s, tmp_path, WED)

@@ -232,3 +232,13 @@ Answers to clarifying questions: graphics = upgrade the current look in-house (o
 - Recall: two or more shared words of a multi-word model name is "possible" (REVIEW), so a model-family recall isn't "clear". One shared word never counts.
 
 **Outcome:** six fix commits below, each with tests; review guide added. Left for later: the reviewer's nits (listed in the guide).
+
+## 2026-12-03 · Claude Code (claude-opus-5-5) · scheduler crash path
+**Prompt** (verbatim):
+> fix the scheduler nit too then lets bring all to per before main merge to main before moving forward to the next feature
+
+**Decisions:**
+- `tick._publish` claims the slot (`reminded_at`) before publishing so a second tick never double-posts; that stays. The work after the claim moved to `_publish_claimed`, and any unexpected exception there (missing photo, no ffmpeg, a bug) now rolls back, sends the reminder with the files plus a warning naming the error type, and returns `publish error CODE`. Before, it ended the tick silently and the admin heard only 2 hours later as MISSED; it also skipped any other slot due in the same tick.
+- The log line records the error type only, not the message.
+
+**Outcome:** commit below.

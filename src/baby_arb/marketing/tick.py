@@ -132,18 +132,45 @@ def _publish(session: Session, cfg: CalendarConfig, notifier: Notifier, chat: in
     """Publish a due slot; a failed feed post sends the files for manual posting.
 
     The Reel is extra: if it can't be made or published, the post still goes
-    live and the MP4 (when there is one) comes with the manual files.
+    live and the MP4 (when there is one) comes with the manual files. Any other
+    error after the slot is claimed sends the files and a warning straight away.
     """
+    listing = session.get(Listing, row.listing_code)
+    if listing is None:  # pragma: no cover - FK guarantees it
+        return f"{row.listing_code}: listing missing"
+    code = listing.code
+    row.reminded_at = now  # claim the slot first: a second tick never double-posts
+    session.add(row)
+    session.commit()
+    try:
+        return _publish_claimed(session, cfg, notifier, chat, row, now, meta, assets_dir,
+                                listing, reels, tiktok)
+    except Exception as exc:  # the slot is claimed; the admin must hear now
+        # Anything unexpected (a missing photo, no ffmpeg, a bug) used to end the tick
+        # silently with the slot claimed, so the admin only heard 2 hours later as MISSED.
+        session.rollback()
+        reason = f"{type(exc).__name__}: {exc}"[:200]
+        log.error("publish_crashed", code=code, error=type(exc).__name__)
+        try:
+            _remind(session, cfg, notifier, chat, row, now)
+            notifier.send_message(chat, f"⚠️ {code}: publishing stopped with an error "
+                                  f"({reason}). The files are above to post by hand; "
+                                  f"tap Posted when it's up.")
+        except Exception as notify_exc:  # never stop the tick loop
+            log.error("publish_crash_notify_failed", code=code,
+                      error=type(notify_exc).__name__)
+        return f"publish error {code}"
+
+
+def _publish_claimed(session: Session, cfg: CalendarConfig, notifier: Notifier, chat: int,
+                     row: ScheduleRow, now: datetime, meta: MetaClient, assets_dir: Path,
+                     listing: Listing, reels: bool,
+                     tiktok: TikTokClient | None) -> str:
+    """The publishing work after the slot is claimed (see `_publish`)."""
     from baby_arb.marketing.pipeline import FlowError, reel_for
     from baby_arb.marketing.publish import REEL, publish_listing
     from baby_arb.marketing.render.reel import ReelError
 
-    listing = session.get(Listing, row.listing_code)
-    if listing is None:  # pragma: no cover - FK guarantees it
-        return f"{row.listing_code}: listing missing"
-    row.reminded_at = now  # claim the slot first: a second tick never double-posts
-    session.add(row)
-    session.commit()
     reel: Path | None = None
     notes: list[str] = []
     if reels:
