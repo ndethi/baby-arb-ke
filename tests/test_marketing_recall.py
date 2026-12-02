@@ -62,6 +62,21 @@ def test_other_models_of_the_brand_are_clear_with_a_count():
     assert result.status == "clear" and result.detail.startswith("2 CPSC recall(s) for Graco")
 
 
+def test_recall_naming_part_of_the_model_family_asks_for_review():
+    family = {"RecallNumber": "20001", "RecallDate": "2020-01-01T00:00:00",
+              "Title": "Graco Recalls FastAction Fold Strollers Due to Fall Hazard",
+              "Products": [{"Name": "FastAction Fold strollers", "Model": ""}]}
+    result = check_recall("Graco", "FastAction Fold Click Connect",
+                          "Graco FastAction Fold Click Connect stroller", _fetch([family]))
+    assert result.status == "possible" and "20001" in result.detail
+
+
+def test_one_shared_model_word_is_not_a_match():
+    result = check_recall("Graco", "Fold Lite", "Graco Fold Lite stroller",
+                          _fetch([GRACO_HIGH_CHAIR]))
+    assert result.status == "clear"
+
+
 def test_brand_without_recalls_is_clear():
     assert check_recall("Huanger", None, "Huanger Music Walker", _fetch([])).detail == (
         "no CPSC recalls for Huanger")

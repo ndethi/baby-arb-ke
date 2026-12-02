@@ -61,6 +61,18 @@ def test_seller_line():
     assert (p.kind, p.price, p.seller_name, p.notes) == ("seller", 4500, "Mary", "barely used")
 
 
+@pytest.mark.parametrize(("line", "name", "notes"), [
+    ("#seller 4500 Mary Wanjiku barely used", "Mary Wanjiku", "barely used"),
+    ("#seller 4500 Mary Wanjiku, barely used", "Mary Wanjiku", "barely used"),
+    ("#seller 4500 Mary Wanjiku - barely used", "Mary Wanjiku", "barely used"),
+    ("#seller 4500 mary wanjiku; barely used", "mary wanjiku", "barely used"),
+    ("#seller 4500 Mary", "Mary", None),
+])
+def test_seller_name_never_spills_into_public_notes(line, name, notes):
+    p = parse_line(line)
+    assert (p.seller_name, p.notes) == (name, notes)
+
+
 def test_seller_line_missing_name():
     p = parse_line("#seller 4500")
     assert "seller name missing" in p.problems

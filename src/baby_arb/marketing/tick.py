@@ -132,18 +132,45 @@ def _publish(session: Session, cfg: CalendarConfig, notifier: Notifier, chat: in
     """Publish a due slot; a failed feed post sends the files for manual posting.
 
     The Reel is extra: if it can't be made or published, the post still goes
-    live and the MP4 (when there is one) comes with the manual files.
+    live and the MP4 (when there is one) comes with the manual files. Any other
+    error after the slot is claimed sends the files and a warning straight away.
     """
+    listing = session.get(Listing, row.listing_code)
+    if listing is None:  # pragma: no cover - FK guarantees it
+        return f"{row.listing_code}: listing missing"
+    code = listing.code
+    row.reminded_at = now  # claim the slot first: a second tick never double-posts
+    session.add(row)
+    session.commit()
+    try:
+        return _publish_claimed(session, cfg, notifier, chat, row, now, meta, assets_dir,
+                                listing, reels, tiktok)
+    except Exception as exc:  # the slot is claimed; the admin must hear now
+        # Anything unexpected (a missing photo, no ffmpeg, a bug) used to end the tick
+        # silently with the slot claimed, so the admin only heard 2 hours later as MISSED.
+        session.rollback()
+        reason = f"{type(exc).__name__}: {exc}"[:200]
+        log.error("publish_crashed", code=code, error=type(exc).__name__)
+        try:
+            _remind(session, cfg, notifier, chat, row, now)
+            notifier.send_message(chat, f"⚠️ {code}: publishing stopped with an error "
+                                  f"({reason}). The files are above to post by hand; "
+                                  f"tap Posted when it's up.")
+        except Exception as notify_exc:  # never stop the tick loop
+            log.error("publish_crash_notify_failed", code=code,
+                      error=type(notify_exc).__name__)
+        return f"publish error {code}"
+
+
+def _publish_claimed(session: Session, cfg: CalendarConfig, notifier: Notifier, chat: int,
+                     row: ScheduleRow, now: datetime, meta: MetaClient, assets_dir: Path,
+                     listing: Listing, reels: bool,
+                     tiktok: TikTokClient | None) -> str:
+    """The publishing work after the slot is claimed (see `_publish`)."""
     from baby_arb.marketing.pipeline import FlowError, reel_for
     from baby_arb.marketing.publish import REEL, publish_listing
     from baby_arb.marketing.render.reel import ReelError
 
-    listing = session.get(Listing, row.listing_code)
-    if listing is None:  # pragma: no cover - FK guarantees it
-        return f"{row.listing_code}: listing missing"
-    row.reminded_at = now  # claim the slot first: a second tick never double-posts
-    session.add(row)
-    session.commit()
     reel: Path | None = None
     notes: list[str] = []
     if reels:
@@ -205,6 +232,38 @@ def _tiktok_video(session: Session, listing: Listing, assets_dir: Path) -> Path 
     except (FlowError, ReelError) as exc:
         log.warning("tiktok_video_failed", code=listing.code, error=str(exc))
         return None
+
+
+def drafts_sent_since(session: Session, since: datetime) -> int:
+    """TikTok drafts uploaded since a time (TikTok caps pending drafts per 24 h)."""
+    return len(session.exec(select(Publication).where(
+        Publication.platform == "tiktok", Publication.kind == "draft",
+        Publication.status == "LIVE", Publication.published_at > since)).all())
+
+
+def send_draft_now(session: Session, code: str, tiktok: TikTokClient, assets_dir: Path,
+                   now: datetime) -> str:
+    """Upload one listing's clean video to the TikTok inbox now (admin's manual command).
+
+    Counts toward the 24-hour cap like queued drafts and is recorded the same way.
+    Nothing is posted publicly: TikTok only notifies the creator.
+
+    Raises:
+        TikTokError: the cap is reached, there is no video, or TikTok refused.
+    """
+    listing = session.get(Listing, code.upper())
+    if listing is None:
+        raise TikTokError(f"no listing {code}")
+    if drafts_sent_since(session, as_utc(now) - DRAFT_WINDOW) >= DAILY_DRAFTS:
+        raise TikTokError(f"{DAILY_DRAFTS} TikTok drafts already sent in the last 24 hours")
+    video = _tiktok_video(session, listing, assets_dir)
+    if video is None:
+        raise TikTokError(f"no TikTok video could be made for {listing.code}")
+    publish_id = tiktok.upload_draft(video)
+    session.add(Publication(listing_code=listing.code, platform="tiktok", kind="draft",
+                            post_id=publish_id, status="LIVE", published_at=as_utc(now)))
+    session.commit()
+    return publish_id
 
 
 def _tiktok_drafts(session: Session, notifier: Notifier, chat: int, now: datetime,

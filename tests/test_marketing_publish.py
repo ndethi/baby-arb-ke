@@ -97,6 +97,33 @@ def test_facebook_post_attaches_uploaded_photos():
 
 
 @respx.mock
+def test_permalink_failure_never_reposts(db_engine, tmp_path):
+    """The post exists once the create call returns; a failed link lookup must not
+    make the retry publish it a second time."""
+    _page_token()
+    feed = respx.post(f"{GRAPH}/{PAGE}/feed").mock(
+        return_value=httpx.Response(200, json={"id": "111_9"}))
+    respx.get(f"{GRAPH}/111_9").mock(return_value=httpx.Response(
+        500, json={"error": {"message": "temporarily unavailable"}}))
+    from baby_arb.marketing.publish import _twice
+    client = _client()
+    assert _twice(lambda: client.facebook_post("caption", ["p1"])) == ("111_9", None)
+    assert feed.call_count == 1
+
+
+@respx.mock
+def test_instagram_permalink_failure_keeps_the_media_id():
+    respx.post(f"{GRAPH}/{IG}/media").mock(return_value=httpx.Response(200, json={"id": "c1"}))
+    respx.get(f"{GRAPH}/c1").mock(return_value=httpx.Response(
+        200, json={"status_code": "FINISHED"}))
+    pub = respx.post(f"{GRAPH}/{IG}/media_publish").mock(
+        return_value=httpx.Response(200, json={"id": "m1"}))
+    respx.get(f"{GRAPH}/m1").mock(side_effect=httpx.ConnectError("down"))
+    assert _client().instagram_post("cap", ["https://cdn/1"]) == ("m1", None)
+    assert pub.call_count == 1
+
+
+@respx.mock
 def test_instagram_carousel_waits_then_publishes():
     made = iter(["c1", "c2", "car"])
     media = respx.post(f"{GRAPH}/{IG}/media").mock(
@@ -231,6 +258,25 @@ def test_tick_publishes_due_slot_and_goes_live(db_engine, tmp_path, no_digests):
         albums = [t for k, t in note.sent if k == "album"]
         assert albums == [["story_9x16.png", "tiktok_1.png"]]  # manual leftovers only
         assert tick(s, CFG, note, OPS, at + timedelta(minutes=5), meta=meta) == []
+
+
+def test_unexpected_publish_error_sends_files_now_not_two_hours_later(
+        db_engine, tmp_path, no_digests, monkeypatch):
+    def boom(*a, **kw):
+        raise KeyError("photo 2")
+    monkeypatch.setattr("baby_arb.marketing.publish.publish_listing", boom)
+    with Session(db_engine) as s:
+        code = _approved(s, tmp_path, WED)
+        note = FakeNotifier()
+        at = THU_SLOT + timedelta(minutes=1)
+        assert tick(s, CFG, note, OPS, at, meta=FakeMeta(), assets_dir=tmp_path / "a") == [
+            f"publish error {code}"]
+        texts = [t for k, t in note.sent if k == "text"]
+        assert any("Time to post" in t for t in texts)  # the reminder with the files
+        assert "publishing stopped with an error (KeyError" in texts[-1]
+        row = s.exec(select(ScheduleRow)).one()
+        assert row.status == "QUEUED" and row.reminded_at is not None  # claimed, no re-post
+        assert tick(s, CFG, note, OPS, at + timedelta(minutes=5), meta=FakeMeta()) == []
 
 
 def test_tick_falls_back_to_reminder_on_failure(db_engine, tmp_path, no_digests):

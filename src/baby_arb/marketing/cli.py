@@ -27,6 +27,8 @@ bot_app = typer.Typer(help="Shop Telegram bot.")
 
 T = TypeVar("T")
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
+# `mkt publish` only posts what an admin already approved (and that isn't sold yet).
+PUBLISHABLE = frozenset({"APPROVED", "SCHEDULED", "LIVE"})
 
 
 def _run(fn: Callable[[Any], T]) -> T:
@@ -155,8 +157,9 @@ def mkt_publish(
         listing = pl.get_listing(ctx.session, code)
         if listing.is_test and not allow_test:
             raise pl.FlowError(f"{listing.code} is a test listing; add --allow-test.")
-        if listing.status in {"BLOCKED", "REJECTED", "INTAKE", "SCREENED"}:
-            raise pl.FlowError(f"{listing.code} is {listing.status}; nothing to publish.")
+        if listing.status not in PUBLISHABLE:
+            raise pl.FlowError(f"{listing.code} is {listing.status}; only an approved, "
+                               "scheduled or live listing can be published. Approve it first.")
         reel = pl.make_reel(ctx, listing.code) if with_reel else None
         result = publish_listing(ctx.session, meta, listing, None,
                                  ctx.assets_dir / "ready" / listing.code / "publish", reel=reel)
@@ -299,6 +302,39 @@ def mkt_tiktok_login(
                   f"Token saved to {settings.tiktok_token_file}.")
 
 
+@mkt_app.command("tiktok-draft")
+def mkt_tiktok_draft(code: str) -> None:
+    """Send one listing's clean video to your TikTok inbox as a draft now (needs tiktok-login).
+
+    Works even while TIKTOK_DRAFTS_ENABLED is off (it's your explicit command), and
+    counts toward TikTok's 5 drafts a day. Nothing is posted publicly.
+    """
+    from baby_arb.marketing.tick import send_draft_now
+    from baby_arb.marketing.tiktok import TikTokClient, TikTokError, TokenStore
+    from baby_arb.posting.tables import utcnow
+    from baby_arb.storage.db import get_engine
+
+    settings = get_settings()
+    if not (settings.tiktok_client_key and settings.tiktok_client_secret):
+        console.print("[red]TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET are not set in .env[/red]")
+        raise typer.Exit(code=1)
+    client = TikTokClient(settings.tiktok_client_key, settings.tiktok_client_secret,
+                          settings.tiktok_redirect_uri, TokenStore(Path(settings.tiktok_token_file)))
+    with Session(get_engine(settings.database_url)) as session:
+        try:
+            publish_id = send_draft_now(session, code, client,
+                                        Path(settings.marketing_assets_dir), utcnow())
+        except TikTokError as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(code=1) from None
+    console.print(f"📥 {code.upper()}: sent to your TikTok inbox (publish id {publish_id}). "
+                  "Open TikTok's notification to finish the post.", emoji=False)
+    try:
+        console.print(f"TikTok status: {client.status(publish_id)}")
+    except TikTokError as exc:
+        console.print(f"[yellow]status check failed: {exc}[/yellow]")
+
+
 @mkt_app.command("render")
 def mkt_render(code: str) -> None:
     """Render the next round of a listing in preview."""
@@ -326,13 +362,18 @@ def mkt_approve(
     code: str,
     at: Annotated[str | None, typer.Option(help="Move first, e.g. 'fri 19:00'")] = None,
     now: Annotated[bool, typer.Option(help="Queue for immediate posting")] = False,
+    checked: Annotated[bool, typer.Option(
+        help="With --now: you checked the open safety review")] = False,
 ) -> None:
-    """Approve a preview into its slot (or --at a time, or --now)."""
+    """Approve a preview into its slot (or --at a time, or --now).
+
+    Approving into a slot counts as checking an open safety review; --now needs --checked.
+    """
     from baby_arb.marketing import pipeline as pl
 
     def go(ctx: Any) -> str:
         moved = pl.move(ctx, code, at) + "\n" if at else ""
-        return moved + pl.approve(ctx, code, now=now)
+        return moved + pl.approve(ctx, code, now=now, checked=checked or not now)
 
     _show(_run(go))
 
@@ -391,11 +432,15 @@ def cal_move(code: str, when: str) -> None:
 
 
 @cal_app.command("skip")
-def cal_skip(code: str) -> None:
+def cal_skip(
+    code: str,
+    checked: Annotated[bool, typer.Option(
+        help="From a preview: you checked the open safety review")] = False,
+) -> None:
     """Take a listing off the calendar; it stays APPROVED."""
     from baby_arb.marketing import pipeline as pl
 
-    _show(_run(lambda ctx: pl.skip(ctx, code)))
+    _show(_run(lambda ctx: pl.skip(ctx, code, checked=checked)))
 
 
 @cal_app.command("posted")
