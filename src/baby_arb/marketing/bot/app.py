@@ -32,6 +32,7 @@ from baby_arb.marketing.tiktok import make_tiktok
 from baby_arb.storage.db import get_engine
 
 HELP_TEXT = HELP
+help_command = h.help_command  # the interactive guide (bot/guide.py)
 
 
 class BotNotConfiguredError(RuntimeError):
@@ -42,12 +43,6 @@ async def ping(update: Update, _context: ContextTypes.DEFAULT_TYPE) -> None:
     """Reply "pong" so admins can check the bot is alive."""
     if update.effective_message is not None:
         await update.effective_message.reply_text("pong")
-
-
-async def help_command(update: Update, _context: ContextTypes.DEFAULT_TYPE) -> None:
-    """List available commands."""
-    if update.effective_message is not None:
-        await update.effective_message.reply_text(HELP_TEXT)
 
 
 def admin_filter(access: Access) -> filters.BaseFilter:
@@ -127,5 +122,6 @@ def build_application(
     app.add_handler(MessageHandler(only_admins & filters.PHOTO, h.on_photo))
     app.add_handler(MessageHandler(only_admins & filters.TEXT & ~filters.COMMAND, h.on_text))
     app.add_handler(CallbackQueryHandler(h.on_button, pattern=r"^a:"))
+    app.add_handler(CallbackQueryHandler(h.on_help_button, pattern=r"^h:"))
     app.add_error_handler(h.on_error)
     return app

@@ -23,14 +23,15 @@ import structlog
 from sqlalchemy.engine import Engine
 from sqlmodel import Session
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, Update
-from telegram.error import NetworkError
+from telegram.error import BadRequest, NetworkError
 from telegram.ext import Application, ContextTypes
 
 from baby_arb.marketing import inventory as inv
 from baby_arb.marketing import pipeline as pl
 from baby_arb.marketing import sellers
+from baby_arb.marketing.bot import guide
 from baby_arb.marketing.bot.auth import Access
-from baby_arb.marketing.bot.cards import HELP, Album, Out, Text, step_messages
+from baby_arb.marketing.bot.cards import Album, Out, Text, step_messages
 from baby_arb.marketing.bot.send import telegram_copy
 from baby_arb.marketing.calendar import CONTENT_KINDS, CalendarConfig, format_week, week_view
 from baby_arb.marketing.lookup import LookupResult
@@ -399,10 +400,57 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 # --------------------------------------------------------------------------- commands
 
-async def help_command(update: Update, _context: ContextTypes.DEFAULT_TYPE) -> None:
-    """List commands."""
-    if update.effective_message is not None:
-        await update.effective_message.reply_text(HELP)
+def _markup(text: Text) -> InlineKeyboardMarkup | None:
+    if not text.buttons:
+        return None
+    return InlineKeyboardMarkup([[InlineKeyboardButton(t, callback_data=d) for t, d in row]
+                                 for row in text.buttons])
+
+
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/help: the guide's menu; /help <word> jumps to that page (e.g. /help sold)."""
+    msg = update.effective_message
+    if msg is None:
+        return
+    word = " ".join(context.args or [])
+    if word.lower() in {"todo", "next", "waiting"}:
+        deps = deps_of(context)
+
+        def build() -> Text:
+            with Session(deps.engine) as session:
+                return guide.todo(session, utcnow())
+
+        out = await asyncio.to_thread(build)
+    else:
+        key = guide.find_page(word) if word else None
+        out = guide.page(key) if key else guide.menu()
+        if word and key is None:
+            out = Text(f"No help page for '{word}'. Pick a topic:", out.buttons)
+    await msg.reply_text(out.text, reply_markup=_markup(out))
+
+
+async def on_help_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Help buttons (h:<page>): show the page in place of the last one. Admins only."""
+    query = update.callback_query
+    if query is None or query.message is None or query.data is None:
+        return
+    deps = deps_of(context)
+    await query.answer()
+    if not deps.access.allows(query.from_user.id, query.message.chat.id):
+        return
+    data = query.data
+
+    def build() -> Text | None:
+        with Session(deps.engine) as session:
+            return guide.answer(session, utcnow(), data)
+
+    out = await asyncio.to_thread(build)
+    if out is None:
+        return
+    try:
+        await query.edit_message_text(out.text, reply_markup=_markup(out))
+    except BadRequest:  # same page tapped twice, or the message is too old to edit
+        await context.bot.send_message(query.message.chat.id, out.text, reply_markup=_markup(out))
 
 
 async def week_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
