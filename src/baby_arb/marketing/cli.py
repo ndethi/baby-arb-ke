@@ -27,6 +27,8 @@ bot_app = typer.Typer(help="Shop Telegram bot.")
 
 T = TypeVar("T")
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
+# `mkt publish` only posts what an admin already approved (and that isn't sold yet).
+PUBLISHABLE = frozenset({"APPROVED", "SCHEDULED", "LIVE"})
 
 
 def _run(fn: Callable[[Any], T]) -> T:
@@ -155,8 +157,9 @@ def mkt_publish(
         listing = pl.get_listing(ctx.session, code)
         if listing.is_test and not allow_test:
             raise pl.FlowError(f"{listing.code} is a test listing; add --allow-test.")
-        if listing.status in {"BLOCKED", "REJECTED", "INTAKE", "SCREENED"}:
-            raise pl.FlowError(f"{listing.code} is {listing.status}; nothing to publish.")
+        if listing.status not in PUBLISHABLE:
+            raise pl.FlowError(f"{listing.code} is {listing.status}; only an approved, "
+                               "scheduled or live listing can be published. Approve it first.")
         reel = pl.make_reel(ctx, listing.code) if with_reel else None
         result = publish_listing(ctx.session, meta, listing, None,
                                  ctx.assets_dir / "ready" / listing.code / "publish", reel=reel)
