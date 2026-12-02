@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from baby_arb.marketing.llm import LLMResult, complete
+from baby_arb.marketing.render.seasons import THEMES, Theme
 
 Platform = Literal["ig", "tiktok"]
 
@@ -44,6 +45,7 @@ class CaptionInput:
     content_kind: str | None = None  # C-codes: teaser | tip | behind
     facts: tuple[str, ...] = ()  # looked-up details with a source, e.g. "Age range: 6m+"
     separately: tuple[tuple[str, int], ...] = ()  # sets: other prices the admin gave
+    season: str | None = None  # render/seasons.THEMES name: one line and one hashtag
 
 
 @dataclass(frozen=True)
@@ -92,6 +94,33 @@ def _with_separately(ig: str, item: CaptionInput) -> str:
     return "\n\n".join([*paras[:at], line, *paras[at:]])
 
 
+def _theme(item: CaptionInput) -> Theme | None:
+    return THEMES.get(item.season or "")
+
+
+def with_season(text: str, item: CaptionInput, platform: Platform) -> str:
+    """Add the season's hashtag (once) when the hashtag limit allows.
+
+    IG/FB keep 5 or fewer tags; TikTok 3 to 5. When full, the last house tag
+    makes way, so the season always shows.
+    """
+    theme = _theme(item)
+    if theme is None or theme.hashtag.lower() in text.lower():
+        return text
+    tags = re.findall(r"(?<!\w)#\w+", text)
+    if len(tags) >= 5:
+        drop = next((t for t in reversed(tags) if t in BASE_TAGS and t != "#babyreshopke"), None)
+        if drop is None:
+            return text
+        text = re.sub(rf"\s?{re.escape(drop)}(?!\w)", "", text, count=1)
+    lines = text.rstrip().split("\n")
+    if re.findall(r"(?<!\w)#\w+", lines[-1]):
+        lines[-1] = f"{lines[-1]} {theme.hashtag}"
+    else:
+        lines.append(theme.hashtag)
+    return "\n".join(lines)
+
+
 def template_captions(item: CaptionInput) -> Captions:
     """The deterministic house template."""
     if item.content_kind:
@@ -103,6 +132,9 @@ def template_captions(item: CaptionInput) -> Captions:
         return Captions(ig, tiktok, "template")
 
     lines = [_first_line(item)]
+    theme = _theme(item)
+    if theme is not None:
+        lines.append(f"{theme.emoji} {theme.caption_line}")
     detail = []
     if item.grade:
         detail.append(f"Condition: grade {item.grade}")
@@ -127,7 +159,7 @@ def template_captions(item: CaptionInput) -> Captions:
         f"{lines[1] if len(lines) > 1 else ''}\n{short_facts}\n{cta(item.code)}\n"
         + " ".join(BASE_TAGS)
     ).replace("\n\n", "\n")
-    return Captions(ig, tiktok, "template")
+    return Captions(with_season(ig, item, "ig"), with_season(tiktok, item, "tiktok"), "template")
 
 
 def _amounts(text: str) -> set[int]:
@@ -195,6 +227,9 @@ def _user_prompt(item: CaptionInput, template: Captions) -> str:
         "code": item.code,
         "call_to_action": cta(item.code),
     }
+    if (theme := _theme(item)) is not None:
+        facts["season"] = (f"{theme.label}: you may open with \"{theme.emoji} {theme.caption_line}\" "
+                           f"after line 1 and use {theme.hashtag}; no discount wording")
     return (
         "Facts:\n" + json.dumps(facts, ensure_ascii=False)
         + "\n\nHouse template to improve on:\n" + json.dumps(
@@ -244,7 +279,8 @@ def draft_captions(item: CaptionInput, completer: Completer = complete) -> Capti
     problems += [f"tiktok: {p}" for p in validate_caption(tiktok, item, "tiktok")]
     if problems:
         return Captions(template.ig, template.tiktok, "template", problems)
-    return Captions(_with_separately(ig, item), tiktok, "model")
+    return Captions(with_season(_with_separately(ig, item), item, "ig"),
+                    with_season(tiktok, item, "tiktok"), "model")
 
 
 def rewrite_caption(

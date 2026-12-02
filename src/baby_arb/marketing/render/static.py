@@ -32,6 +32,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from playwright.sync_api import Browser, Page, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
+from baby_arb.marketing.render import seasons
 from baby_arb.marketing.render.checks import MEASURE_JS, MIN_TEXT_PX, Expectation, check_asset
 from baby_arb.marketing.render.layout import (
     MAX_STEP,
@@ -46,7 +47,7 @@ TEMPLATES_DIR = REPO_ROOT / "assets" / "templates"
 
 BASE_PX: dict[str, int] = {
     "price": 96, "code": 44, "condition": 44, "cta": 52, "anchor": 38, "seller_tag": 40,
-    "details": 34, "title": 50,
+    "details": 34, "title": 50, "season": 34,
 }
 MAX_CHIPS = 3
 # Template name -> file in assets/templates. classic and bold share one file.
@@ -215,6 +216,34 @@ def build_context(
         "scrim_bottom": round(fmt.height * (0.55 if fmt.name == "feed" else 0.5)),
         "cta_gap": 18,
         "layer": "all",
+        **_season_context(layout, fmt),
+    }
+
+
+# Height of the top band kept for seasonal decorations, per format.
+DECO_BAND: dict[str, int] = {"feed": 150, "story": 250, "tiktok": 170}
+
+
+def _header_boxes(fmt: Format) -> tuple[seasons.Box, ...]:
+    """Wordmark, code chip and seasonal ribbon of the studio header, with room to spare."""
+    top, bottom = fmt.safe_top - 16, fmt.safe_top + 76
+    ribbon = (fmt.margin_x - 16, bottom, fmt.margin_x + 600, bottom + 90)
+    return ((fmt.margin_x - 16, top, fmt.margin_x + 360, bottom),
+            (fmt.width - fmt.margin_x - 280, top, fmt.width - fmt.margin_x + 16, bottom), ribbon)
+
+
+def _season_context(layout: Layout, fmt: Format) -> dict[str, Any]:
+    """Seasonal look (studio template only): theme colours, ribbon, decorations."""
+    theme = seasons.THEMES.get(layout.season or "")
+    if theme is None or layout.template != "studio":
+        return {"season": None, "season_badge": False, "ribbon_ink": None, "deco": []}
+    return {
+        "season": theme,
+        "season_badge": True,
+        "ribbon_ink": seasons.ink_on(theme.accent),
+        "deco": seasons.decorations(theme.name, fmt.width, fmt.height,
+                                    DECO_BAND[fmt.name], fmt.name == "feed",
+                                    avoid=_header_boxes(fmt)),
     }
 
 

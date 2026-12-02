@@ -27,7 +27,7 @@ TOGGLEABLE: frozenset[str] = frozenset({"condition", "cta", "anchor", "details"}
 MOVABLE: frozenset[str] = frozenset({"price", "code", "condition"})
 MIN_STEP, MAX_STEP = -2, 3
 
-TEMPLATE_VERSION = 3  # 2: details strip; 3: studio template
+TEMPLATE_VERSION = 4  # 2: details strip; 3: studio template; 4: seasonal looks
 
 DEFAULT_POSITIONS: dict[str, Position] = {
     "price": "bottom-left", "code": "top-right", "condition": "top-left",
@@ -53,6 +53,7 @@ class Layout(BaseModel):
     toggles: dict[str, bool] = Field(default_factory=dict)
     crops: dict[int, Focus] = Field(default_factory=dict)
     flaw_zones: list[Rect] = Field(default_factory=list)
+    season: str | None = None  # a name in render/seasons.THEMES; studio template only
 
     @property
     def hero(self) -> int | None:
