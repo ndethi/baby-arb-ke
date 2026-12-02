@@ -16,3 +16,13 @@
 - Contrast: tag colours keep dark price text, CTA colours keep white text (luminance test); the ribbon picks its ink by luminance. The generic offer CTA was deepened to pass.
 
 **Outcome:** commit below; PR left open for the operator to merge later.
+
+## 2026-12-03 · Claude Code (claude-opus-5-5) · bring up to date with #8
+**Prompt** (verbatim):
+> fix the scheduler nit too then lets bring all to per before main merge to main before moving forward to the next feature
+
+**Decisions:**
+- Merged `task/mkt-phase3-publish` (review fixes and the scheduler fix) with a merge commit; no conflicts.
+- The reviewer's nits on this PR (single-word edits like "sale" or "dad" switching a season on; the "offer" theme's wording) are not fixed here; the PR stays held.
+
+**Outcome:** merge commit and this log entry.
