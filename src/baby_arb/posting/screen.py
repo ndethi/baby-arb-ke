@@ -9,7 +9,8 @@ Sources:
   (Rock 'n Play class), Boppy newborn loungers and walkers are BLOCK.
 
 Rules: BLOCK can never be approved. REVIEW needs an explicit admin override.
-Recall status is not checked here; until the recall lookup exists (Phase 2),
+Recall status comes from the caller (marketing/recall.py, CPSC): "recalled"
+is BLOCK, "possible" and "unknown" are REVIEW, and when no lookup ran
 `recall_source` is "not_checked" and the item is REVIEW (spec section 2:
 unknown recall status needs an override). New BLOCK terms can be added
 freely; removing one needs explicit human approval in a PR.
@@ -82,25 +83,35 @@ class ScreenResult:
         return self.verdict == "PASS"
 
 
-def screen(*texts: str | None, recall_checked: bool = False) -> ScreenResult:
+def screen(*texts: str | None, recall_checked: bool = False,
+           recall: str | None = None) -> ScreenResult:
     """Screen a listing's free text (caption line, title, category, notes).
 
     Args:
         *texts: Any text describing the item; None values are ignored.
         recall_checked: True once a recall lookup has cleared the item.
             Until then the result is at least REVIEW.
+        recall: Recall lookup status ("clear", "recalled", "possible",
+            "unknown"); overrides `recall_checked` when given.
 
     Returns:
         BLOCK with every matching block reason, else REVIEW with reasons,
         else PASS.
     """
+    source = "cpsc" if recall else ("checked" if recall_checked else RECALL_NOT_CHECKED)
     haystack = " ".join(t for t in texts if t)
     blocks = [reason for reason, rx in _BLOCK.items() if rx.search(haystack)]
+    if recall == "recalled":
+        blocks.append("recalled")
     if blocks:
-        return ScreenResult("BLOCK", blocks)
+        return ScreenResult("BLOCK", blocks, recall_source=source)
     reviews = [reason for reason, rx in _REVIEW.items() if rx.search(haystack)]
-    if not recall_checked:
+    if recall == "possible":
+        reviews.append("possible_recall")
+    elif recall == "unknown":
+        reviews.append("recall_unknown")
+    elif recall is None and not recall_checked:
         reviews.append("recall_not_checked")
     if reviews:
-        return ScreenResult("REVIEW", reviews)
-    return ScreenResult("PASS", [], recall_source="checked")
+        return ScreenResult("REVIEW", reviews, recall_source=source)
+    return ScreenResult("PASS", [], recall_source=source)
