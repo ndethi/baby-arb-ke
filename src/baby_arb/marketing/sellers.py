@@ -1,6 +1,7 @@
 """Seller (declutter) listings: seller details, consent, fee, purge (ENGINE_SPEC Phase 3).
 
-`#seller 4500 Mary barely used` creates an L-code and a seller row named Mary.
+`#seller 4500 Mary Wanjiku, barely used` creates an L-code and a seller row named
+Mary Wanjiku (the name runs to a separator, or over the leading capitalised words).
 Before an L-code can be approved the admin adds:
 - `seller L-0003 0712 345 678 yes`: the seller's WhatsApp and whether buyers may
   get it (yes/no; "no" means the admin relays messages);
