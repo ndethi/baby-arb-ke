@@ -56,7 +56,7 @@ You get a new round to check. Repeat until it looks right, then ✅ Approve.
     "schedule": Page("🗓 When posts go out", """✅ Approve books the next free slot from the calendar:
  drops Thu 19:00 · listings Tue/Fri 12:30 · no posts on Sunday.
 At that time the bot posts to Facebook and Instagram and sends you the TikTok video.
- • ⏩ Now: post straight away instead.
+ • ⏩ Now: post straight away instead ('Now (checked)' when a safety review is open).
  • 🕒 Move, or type 'move P-0007 fri 19:00'.
  • ⏭ Skip, or 'skip P-0007': keep it approved, no slot.
  • 'posted P-0007' if you posted it yourself.
@@ -75,7 +75,8 @@ If the sale falls through:
                  ("status", "seller"), ("sell", "sale", "paid", "collected", "collect", "back",
                                         "stock")),
     "seller": Page("🤝 Seller listings", """Selling an item for a parent:
-1. Album with the line: '#seller 4500 Mary barely used'. You get an L-code.
+1. Album with the line: '#seller 4500 Mary Wanjiku, barely used'. You get an L-code.
+   The name runs to the comma; it never appears on the post.
 2. Record the seller's contact and consent:
    'seller L-0003 0712345678 yes' (WhatsApp, and yes = buyers may get the number).
 3. Before it can be approved, record the listing fee:
@@ -85,7 +86,8 @@ Seller details are deleted 30 days after the sale.""",
                    ("post", "sold"), ("sellers", "consignment", "fee", "parent")),
     "safety": Page("🛡 Safety checks and labels", """Every item is checked before it can be posted:
  • ⛔ Blocked: on the never-sell list, or matches a recall. It can never be approved.
- • ⚠️ Review: something to check (e.g. a car seat's age). Approving means you checked it.
+ • ⚠️ Review: something to check (e.g. a car seat's age). The buttons then say '(checked)':
+   ✅ Approve (checked), ⏩ Now (checked) or ⏭ Skip (checked) means you checked it.
 For an exact recall check, send a photo of the label (model number / date) with the caption 'label P-0007'.""",
                    ("post", "preview"), ("recall", "recalls", "label", "blocked", "review",
                                          "check")),

@@ -14,3 +14,13 @@
 - Branched from task/mkt-phase3-publish, separate from the seasons PR; seasonal edit examples will be added to the guide when that PR lands.
 
 **Outcome:** commit below; PR left open for review.
+
+## 2026-12-03 · Claude Code (claude-opus-5-5) · bring up to date with #8
+**Prompt** (verbatim):
+> fix the scheduler nit too then lets bring all to per before main merge to main before moving forward to the next feature
+
+**Decisions:**
+- Merged `task/mkt-phase3-publish` (review fixes) into this branch with a merge commit, so the stack keeps its history.
+- Guide wording follows the fixes: a safety review now shows "(checked)" on Approve, Now and Skip; the seller example uses a full name ending at a comma, which the parser now keeps out of the public notes.
+
+**Outcome:** merge commit and guide update below.
