@@ -1,7 +1,15 @@
 # Phase 5 plan: inbox bridge
 
-Status: decisions 1 and 3 taken 2026-12-03 (one-tap T0, polling); 2 and 4 open. Builds on `ENGINE_SPEC.md` Phase 5.
-Nothing here is built yet.
+Status: decisions 1, 3 and 4 taken (one-tap T0, polling, step 0 done 2026-12-04); 2 open.
+Builds on `ENGINE_SPEC.md` Phase 5. Step 5a built on `task/mkt-phase5a` (off until
+`INBOX_ENABLED=true`). App Review draft: `META_APP_REVIEW.md`.
+
+**Step 0 result (2026-12-04):** a DM from a non-role account reached the Page (seen in
+Business Suite), but the API returned 0 conversations in every folder (inbox, pending,
+spam, page_done) on both platforms, with all scopes present. Standard Access hides it:
+App Review for Advanced Access is needed before real buyers show up. 5a is built and
+tested against role-holder accounts meanwhile. The Instagram "Allow access to
+messages" switch was not found in the app; it is moot until Advanced Access.
 
 ## Goal
 
@@ -102,7 +110,7 @@ only with opt-in. Nothing from DMs is ever logged.
 
 | Step | What you get | Sends to buyers? |
 |---|---|---|
-| 5a | Schema, inbox poller, thread cards in Telegram, `/inbox`. Read-only. | No |
+| 5a | Schema (`conversations`, `messages`; funnel and contacts tables wait for 5c), inbox poller, thread cards in Telegram, ✅ Done / ↩️ Reopen, `/inbox`, `/inbox forget <#>`, 60-day text purge (moved up from 5c because 5a already stores text). Read-only. | No |
 | 5b | Tiers, T0 templates and T1 drafts shown on the card; **[Send]/[Edit]** send on your tap; 24-hour window. | Only on your tap |
 | 5c | Funnel events, Price agreed, digest line, quiet hours, opt-in contacts, 60-day text purge. | Only on your tap |
 | 5d | *(only if Decision 1 = auto)* T0 sends automatically, `/pause` stops it, admins see a copy. | Yes, T0 only |
@@ -119,5 +127,5 @@ sent with one tap, and funnel counts appear in the daily readout.
 2. **Pickup line:** the exact text buyers get for "where?" (area, landmark, days/times,
    delivery option and who pays).
 3. ~~Transport~~ **Decided: polling every 2 minutes.** Webhooks stay optional (5e).
-4. **Step 0 test:** who can DM the shop from a non-role account, and can you turn on
-   "Allow access to messages" in the Instagram app.
+4. ~~Step 0 test~~ **Done 2026-12-04:** Standard Access hides non-role DMs; App Review
+   needed (`META_APP_REVIEW.md`).
