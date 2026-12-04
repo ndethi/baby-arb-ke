@@ -320,3 +320,18 @@ def make_meta(settings: Any) -> MetaClient | None:
         log.warning("meta_publish_enabled_but_not_configured")
         return None
     return MetaClient(token, page, ig, settings.meta_app_secret)
+
+
+def make_inbox(settings: Any) -> MetaClient | None:
+    """A client for the inbox bridge when INBOX_ENABLED and every Meta value is set.
+
+    Separate from `make_meta` so DMs can be read with publishing switched off.
+    """
+    if not getattr(settings, "inbox_enabled", False):
+        return None
+    token, page, ig = (settings.meta_system_user_token, settings.meta_page_id,
+                       settings.meta_ig_user_id)
+    if not (token and page and ig):
+        log.warning("inbox_enabled_but_not_configured")
+        return None
+    return MetaClient(token, page, ig, settings.meta_app_secret)
