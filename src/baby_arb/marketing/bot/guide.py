@@ -102,6 +102,14 @@ For an exact recall check, send a photo of the label (model number / date) with 
 2. Send the album with one line of text.
 They use the teaser (Mon), tip (Wed) and behind-the-scenes (Sat) slots. No price, no safety check.""",
                     ("schedule",), ("teaser", "tip", "behind", "content")),
+    "dms": Page("📨 Buyer DMs", """When a buyer DMs @babyreshopke or the Facebook Page, a card lands here within ~2 minutes:
+who wrote, which item (if they mention a code like P-0005 or p5), and the last few messages.
+ • Answer in the Instagram or Facebook app for now; the card updates with your reply (🏪).
+ • When the buyer writes again you get a fresh card; the old one points to it.
+ • Tap ✅ Done when it's handled (↩️ Reopen undoes it). /inbox lists open threads.
+ • A buyer asks to be deleted: /inbox forget <#> (the # is on the card).
+Message text is wiped after 60 days. Until Meta approves the app, only DMs from people with a role on the app show up.""",
+                ("sold", "status"), ("inbox", "dm", "dms", "messages", "forget", "buyer")),
     "status": Page("📋 Where things stand", """ • Tap 'What's waiting on me?' below for your to-do list.
  • /stock: what's live, days since posting, sold but not collected.
  • /week: this week's slots.
@@ -112,8 +120,8 @@ They use the teaser (Mon), tip (Wed) and behind-the-scenes (Sat) slots. No price
     "all": Page("📖 All commands", HELP, (), ("commands", "everything", "cheatsheet", "list all")),
 }
 
-MENU_ORDER = ("post", "preview", "schedule", "sold", "seller", "safety", "tiktok", "content",
-              "status", "all")
+MENU_ORDER = ("post", "preview", "schedule", "sold", "dms", "seller", "safety", "tiktok",
+              "content", "status", "all")
 
 
 def _button(key: str) -> tuple[str, str]:
