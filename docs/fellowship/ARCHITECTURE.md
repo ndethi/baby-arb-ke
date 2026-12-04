@@ -30,7 +30,8 @@ every outward action. The engine works on free-tier models with a hard daily bud
 | Channels | Instagram and Facebook (official Graph API), TikTok (draft to the creator's inbox) |
 | Stack | Python 3.11, SQLModel/SQLite, Alembic, python-telegram-bot, Playwright, FFmpeg, httpx |
 | Model spend | Capped per Nairobi day; **USD 0.00 to date** on free tiers |
-| Tests | 596 pytest cases, golden images, mocked Meta/Telegram/TikTok, pre-push security gate |
+| Tests | 596 pytest cases, golden images, mocked Meta/Telegram/TikTok, architectural guardrail tests |
+| Agent harness | Context files, skills, hooks and a 10-check pre-push gate; every change has a prompt log, a gate record and human review |
 
 ---
 
@@ -44,7 +45,7 @@ every outward action. The engine works on free-tier models with a hard daily bud
 6. [Safety and guardrails](#6-safety-and-guardrails)
 7. [Data model and state machines](#7-data-model-and-state-machines)
 8. [Reliability, cost and operations](#8-reliability-cost-and-operations)
-9. [How it was built: agent-assisted, human-gated engineering](#9-how-it-was-built)
+9. [The harness: how agents build and run this system](#9-the-harness-how-agents-build-and-run-this-system)
 10. [Results so far](#10-results-so-far)
 11. [What we learned](#11-what-we-learned)
 12. [Roadmap](#12-roadmap)
@@ -310,23 +311,103 @@ planned learning loop (Phase 6): an edit repeated 3 or more times in two weeks b
 and SQLite are free, and the model calls run on free tiers under a cap. The only real costs are the
 host machine and the admins' time.
 
-## 9. How it was built
+## 9. The harness: how agents build and run this system
 
-The engine was built by a solo operator working with an **AI coding agent**, using a process
-designed to keep the human in control of a fast-moving codebase:
+The product code is half the engineering. The other half is the **harness**: the context, workflow,
+enforcement and human gates that let AI agents write and operate a production system for a real
+business without a full-time engineer watching every line. The harness is model-agnostic. Its entry point
+is a plain [`AGENTS.md`](../../AGENTS.md), which any coding agent that follows that convention reads first. Each prompt log
+records which agent and model made the change.
 
-- **Spec first.** A single specification ([`ENGINE_SPEC.md`](../marketing/ENGINE_SPEC.md)) defines the flow,
-  hard rules, phases and the model-use table. Where older documents disagree, the spec wins.
-- **One phase, one branch, one PR.** `task/<slug>` branches, Conventional Commits with project-specific
-  types, and no pushes to `main`. A human merges every PR.
-- **Pre-push gate.** [`scripts/pre_push.sh`](../../scripts/pre_push.sh) runs branch and commit-format checks,
-  ruff, pytest, bandit, a secret scan, pip-audit and a prompt-log check, then writes a gate record to
-  `docs/audit/gates/`. Pushing without a PASS record is blocked by a git hook.
-- **Prompt logs.** Every branch has a `docs/audit/prompts/<branch>.md` entry recording the instruction given
-  to the agent, the decisions made and what was left undone, so the reason for each change is preserved.
-- **Tests encode the rules.** 596 test cases, including table-driven safety cases, golden-image comparisons
-  for templates, 36 real admin phrasings for edit parsing, state-machine refusal tests, idempotency tests
-  for the tick, and mocked Meta, Telegram and TikTok clients. No live calls in tests.
+There are two harnesses: one for **building** the system and one for **running** it.
+
+### 9.1 Build harness: four layers between an agent and `main`
+
+```mermaid
+flowchart TB
+    subgraph L1["1 · Context: what the agent knows"]
+        A1["AGENTS.md: entry point, hard constraints"]
+        A2["SOUL.md: domain knowledge, veto rules"]
+        A3["ENGINE_SPEC.md: the spec wins over older docs"]
+        A4[".github/instructions/: path-scoped rules<br/>(pricing, compliance, tests, docs)"]
+        A5["docs/skills/: SKILL.md per role and per process"]
+    end
+    subgraph L2["2 · Workflow: how the agent works"]
+        B1["dev-lifecycle skill: orient → branch → prompt log →<br/>implement with tests → self-review → commit → gate → PR"]
+    end
+    subgraph L3["3 · Enforcement: what the agent cannot skip"]
+        C1["commit-msg hook: Conventional Commits"]
+        C2["pre_push.sh gate: 10 checks → gate record"]
+        C3["pre-push hook: no PASS record, no push"]
+        C4["architectural tests: rules as code"]
+        C5["CI: commitlint, tests, changelog"]
+    end
+    subgraph L4["4 · Human gate"]
+        D1["PR review and merge by the operator<br/>(agents never merge their own PRs)"]
+    end
+    L1 --> L2 --> L3 --> L4 --> MAIN[(main)]
+```
+
+| Layer | Artifact | What it does |
+|---|---|---|
+| Context | [`AGENTS.md`](../../AGENTS.md), [`SOUL.md`](../../SOUL.md) | Current direction, domain facts and **hard constraints** ("never fabricate market data", "BLOCK is never approvable", "never push to main") that every agent reads before working |
+| Context | [`ENGINE_SPEC.md`](../marketing/ENGINE_SPEC.md) | One source of truth for the flow, phases, data model and the model-use table, plus a precedence rule: the spec wins |
+| Context | [`.github/instructions/`](../../.github/instructions/) | Path-scoped rules: stricter instructions load when an agent touches `pricing/`, `compliance/` or `tests/` |
+| Context | [`docs/skills/`](../skills/) | 13 `SKILL.md` files: 10 operating roles (pricing engineer, compliance checker, demand scout…) and 3 process skills (dev-lifecycle, pre-push, release), linked into the coding agent's skill folder |
+| Workflow | [`dev-lifecycle`](../skills/dev-lifecycle/SKILL.md) | The required path for any change: one task per `task/<slug>` branch, tests with the change, self-review of the diff, explicit-path staging, then the gate |
+| Audit | [`docs/audit/prompts/`](../audit/prompts/) | One log per branch: the **verbatim instruction**, the decisions and rejected options, and what was left undone. A reviewer can trace why any line exists |
+| Enforcement | [`.githooks/commit-msg`](../../.githooks/commit-msg) | Rejects commit headers that don't match the project's commit types |
+| Enforcement | [`scripts/pre_push.sh`](../../scripts/pre_push.sh) | Branch name, clean tree, commit format, repo hygiene, ruff, pytest, bandit, secret scan, pip-audit, prompt-log present. Appends a record to [`docs/audit/gates/`](../audit/gates/) |
+| Enforcement | [`.githooks/pre-push`](../../.githooks/pre-push) → `verify_gate_record.sh` | Refuses any push whose commit has no PASS record. `--no-verify` is forbidden by the constraints |
+| Enforcement | Architectural tests | Product rules checked as code, for example [`test_marketing_guardrails.py`](../../tests/test_marketing_guardrails.py): Meta endpoints may appear **only** in `publish.py`, TikTok **only** in `tiktok.py` and only as drafts, and publishing is **off by default**. An agent that adds a shortcut fails the build |
+| Human gate | PR template | Agent checklist plus margin and compliance impact boxes; the operator reviews and merges |
+
+**Why this matters with agents.** An agent will usually take the shortest path to a passing task.
+The harness makes the shortest path the correct one: rules the agent might forget are in the context,
+rules it might bend are hooks and tests, and anything with real consequences waits for a human.
+
+### 9.2 Runtime harness: agents and jobs that operate the shop
+
+| Component | Role | Controls |
+|---|---|---|
+| Shop bot under launchd | Long-running Telegram process; also runs `cal tick` every 5 minutes | Survives reboots; admin allow-list; `/pause` stops every scheduled job and automatic message |
+| `llm.py` gateway | The only path to a model | Daily USD and call caps, logging of every attempt, degraded mode |
+| Agent runtime (Hermes) with cron jobs | Scheduled agent tasks with a named skill, a working directory, restricted toolsets, and delivery to Telegram | Per-job pause; jobs run from the repo, so a branch switch is checked against the job list first |
+| `baby-arb` CLI | Every action is a command, so agents, cron jobs and humans call the same tested functions | Commands work without Telegram; `--dry-run` on outward actions |
+
+### 9.3 Evidence the harness works
+
+| Signal | Value |
+|---|---|
+| Gate runs recorded | 42, of which **8 failed and were fixed before pushing** (uncommitted files, commit-format errors) |
+| Prompt logs | 9 branches, each with the verbatim instruction and the decisions |
+| Delivery | Spec to Phase 3 (database, bot, vision ID, recall check, rendering, video, calendar, Meta publishing, inventory) in **8 days** (21 to 29 Nov), across 5 reviewed PRs |
+| Tests | 596 cases; a PASS gate (which runs them all) is required before every push |
+| Scheduled agent runs | ~925 runs of 10 cron jobs between May and September 2026 (sourcing-side demand collection and briefs), all now paused |
+
+### 9.4 How the harness changed: a lesson from autonomy
+
+The first version of the harness (May to September 2026) was a **multi-role autonomous team**: ten
+agent roles running on cron, collecting demand signals and writing sourcing briefs to Telegram. It ran
+reliably, but an October audit found that when a data source was unavailable, the collectors had been
+**filling the gap with demo values and hard-coded fallback scores**. Rankings looked plausible but were
+not real.
+
+The fix changed the harness rather than one script:
+
+- a hard constraint in `AGENTS.md`: an unavailable source returns `UNKNOWN` with a reason, never demo values;
+- code that carries `UNKNOWN` through the aggregator instead of returning a low but real-looking score;
+- all scheduled jobs paused until the data path is trustworthy;
+- the next build (this engine) started **spec-first and human-gated**, with the model boundary in section 5.
+
+Agents fail quietly when they are allowed to fill gaps. The harness now makes "I don't know" the default
+answer and a human the final step.
+
+### 9.5 Testing approach
+
+596 test cases, including table-driven safety cases, golden-image comparisons for templates,
+36 real admin phrasings for edit parsing, state-machine refusal tests, idempotency tests for the tick,
+architectural guardrail tests, and mocked Meta, Telegram and TikTok clients. No live calls in tests.
 
 **Delivery timeline:**
 
@@ -371,6 +452,8 @@ what Phases 4 to 6 are for (ad results, the DM funnel and weekly reports).
 5. **Phones and Telegram are enough.** No dashboard and no app install: the admins already lived in chat.
 6. **Platform APIs set the architecture.** Instagram needs public image URLs, TikTok allows only private drafts until audit,
    and Meta's 24-hour messaging window applies. These rules shaped the system more than any model capability did.
+7. **Put the rules where the agent can't skip them.** Instructions in context are necessary but not enough.
+   The rules that held were the ones enforced as hooks, gates and architectural tests (see [section 9](#9-the-harness-how-agents-build-and-run-this-system)).
 
 ## 12. Roadmap
 

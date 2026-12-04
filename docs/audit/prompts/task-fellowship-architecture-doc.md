@@ -13,3 +13,15 @@
 - The build process names "an AI coding agent" rather than a product.
 
 **Outcome:** `docs/fellowship/ARCHITECTURE.md` and this log; PR to main for review.
+
+## 2026-12-04 · Claude Code (claude-opus-5-5) · harness section
+**Prompt** (verbatim):
+> one pushback here is that we skipped the harness involvement which is important in this conversation to show the engineering capabilities - could we include that under a harness section if you reckon that thas something we can use
+
+**Decisions:**
+- Section 9 replaced by "The harness": a build harness in four layers (context, workflow, enforcement, human gate) with a diagram and an artifact table; a runtime harness (launchd bot and tick, llm.py, agent-runtime cron jobs, CLI); evidence; the story of how the harness changed; testing.
+- Evidence is counted from the repo and the cron job list, not estimated: 42 gate records (8 FAIL), 9 prompt logs, 13 skills, 596 tests, ~925 completed scheduled runs across 10 now-paused jobs, spec to Phase 3 in 8 days across 5 PRs.
+- The October no-demo-data audit is told as the turn from autonomous agents to a spec-first, gated harness, because that is what happened and it shows judgement about agent failure modes.
+- The harness is described as model-agnostic, with a note that prompt logs record the agent and model; no chat IDs or job origins copied.
+
+**Outcome:** commit below, pushed to PR 11.
