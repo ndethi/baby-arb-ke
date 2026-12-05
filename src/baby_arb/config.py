@@ -58,6 +58,7 @@ class Settings(BaseSettings):
     meta_ad_account_id: str | None = None
     # Phase 3: publish approved slots to IG + the Page. Off: slot reminders as before.
     meta_publish_enabled: bool = False
+    inbox_enabled: bool = False  # Phase 5a: poll buyer DMs into ops cards (read-only)
     # TikTok drafts (marketing/tiktok.py): the clean video goes to the TikTok inbox.
     tiktok_client_key: str | None = None
     tiktok_client_secret: str | None = None

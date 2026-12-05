@@ -12,12 +12,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 import structlog
 from sqlalchemy.engine import Engine
@@ -34,6 +35,7 @@ from baby_arb.marketing.bot.auth import Access
 from baby_arb.marketing.bot.cards import Album, Out, Text, step_messages
 from baby_arb.marketing.bot.send import telegram_copy
 from baby_arb.marketing.calendar import CONTENT_KINDS, CalendarConfig, format_week, week_view
+from baby_arb.marketing.inbox import poll as inbox
 from baby_arb.marketing.lookup import LookupResult
 from baby_arb.marketing.publish import MetaClient
 from baby_arb.marketing.recall import RecallCheck
@@ -49,6 +51,7 @@ T = TypeVar("T")
 
 ALBUM_WAIT_SECONDS = 2.0
 TICK_SECONDS = 300
+INBOX_SECONDS = 120
 CODE = r"([PLC]-\d{4})"
 _MOVE = re.compile(rf"^move\s+{CODE}\s+(.+)$", re.IGNORECASE)
 _SIMPLE = re.compile(rf"^(skip|posted|test|show|collected|back)\s+{CODE}$", re.IGNORECASE)
@@ -79,6 +82,7 @@ class BotDeps:
     reels: bool = False  # make the Reel MP4 after each preview and at publish time
     notifier_factory: Callable[[], Notifier] | None = None
     tick_enabled: bool = True
+    inbox: MetaClient | None = None  # Phase 5a DM polling (None: off)
 
 
 def deps_of(context: ContextTypes.DEFAULT_TYPE) -> BotDeps:
@@ -393,9 +397,28 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         result = await run_flow(deps, actor, lambda ctx: inv.collected(ctx, code))
     elif action == "back":
         result = await run_flow(deps, actor, lambda ctx: inv.back(ctx, code, deps.meta))
+    elif action in ("idone", "iopen") and code.isdigit():
+        await _inbox_status(query, deps, int(code), "DONE" if action == "idone" else "OPEN")
+        return
     else:
         return
     await _respond(context, deps, chat_id, uid, result)
+
+
+async def _inbox_status(query: Any, deps: BotDeps, conv_id: int, status: str) -> None:
+    """✅ Done / ↩️ Reopen on a DM thread card: update the status and the card in place."""
+
+    def build() -> inbox.Card | None:
+        with Session(deps.engine) as session:
+            return inbox.set_status(session, conv_id, status, utcnow())
+
+    card = await asyncio.to_thread(build)
+    if card is None:
+        return
+    markup = InlineKeyboardMarkup([[InlineKeyboardButton(t, callback_data=d) for t, d in row]
+                                   for row in card.buttons])
+    with contextlib.suppress(BadRequest):  # unchanged (tapped twice)
+        await query.edit_message_text(card.text, reply_markup=markup)
 
 
 # --------------------------------------------------------------------------- commands
@@ -518,6 +541,28 @@ async def stock_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     await update.effective_message.reply_text(await asyncio.to_thread(build))
 
 
+async def inbox_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/inbox: open buyer DM threads, longest waiting first. /inbox forget <#> deletes
+    one buyer's name and message text (a privacy request)."""
+    if update.effective_message is None:
+        return
+    deps = deps_of(context)
+    args = [a.lstrip("#") for a in (context.args or [])]
+
+    def build() -> str:
+        with Session(deps.engine) as session:
+            if args and args[0].lower() == "forget":
+                if len(args) != 2 or not args[1].isdigit():
+                    return "Usage: /inbox forget <thread #>, e.g. /inbox forget 12"
+                return inbox.forget(session, int(args[1]))
+            return inbox.open_threads(session, utcnow())
+
+    text = await asyncio.to_thread(build)
+    if deps.inbox is None:
+        text += "\n(The DM bridge is off: INBOX_ENABLED=false.)"
+    await update.effective_message.reply_text(text)
+
+
 async def pause_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """/pause and /resume: stop or start scheduled messages."""
     msg = update.effective_message
@@ -565,3 +610,31 @@ async def tick_loop(app: Application) -> None:  # type: ignore[type-arg]
         if done:
             logger.info("tick", done=done)
         await asyncio.sleep(TICK_SECONDS)
+
+
+def _inbox_once(deps: BotDeps) -> list[str]:
+    if deps.inbox is None or deps.notifier_factory is None or deps.ops_chat_id is None:
+        return []
+    with Session(deps.engine) as session:
+        # OpsSender is both a Notifier and an InboxNotifier (it can edit cards).
+        notifier = cast(inbox.InboxNotifier, deps.notifier_factory())
+        return inbox.poll_inbox(session, deps.inbox, notifier, deps.ops_chat_id, utcnow())
+
+
+async def run_inbox(deps: BotDeps) -> list[str]:
+    """One inbox poll in a worker thread; errors are logged (type only), never raised."""
+    try:
+        return await asyncio.to_thread(_inbox_once, deps)
+    except Exception as exc:  # a failed poll must not stop the bot
+        logger.error("inbox poll failed", error=type(exc).__name__)
+        return []
+
+
+async def inbox_loop(app: Application) -> None:  # type: ignore[type-arg]
+    """Poll buyer DMs every 2 minutes while the bot is up (Phase 5a, read-only)."""
+    deps: BotDeps = app.bot_data["deps"]
+    while True:
+        done = await run_inbox(deps)
+        if done:
+            logger.info("inbox", done=done)
+        await asyncio.sleep(INBOX_SECONDS)

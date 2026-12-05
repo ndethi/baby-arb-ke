@@ -25,7 +25,7 @@ from baby_arb.marketing.bot.send import OpsSender
 from baby_arb.marketing.calendar import load_config
 from baby_arb.marketing.llm import complete
 from baby_arb.marketing.lookup import make_lookup
-from baby_arb.marketing.publish import make_meta
+from baby_arb.marketing.publish import make_inbox, make_meta
 from baby_arb.marketing.recall import make_recall
 from baby_arb.marketing.render.static import render_listing
 from baby_arb.marketing.tiktok import make_tiktok
@@ -69,6 +69,7 @@ def make_deps(settings: Settings, access: Access, tick_enabled: bool = True) -> 
         tiktok=make_tiktok(settings),
         reels=True,
         tick_enabled=tick_enabled,
+        inbox=make_inbox(settings),
     )
 
 
@@ -88,15 +89,20 @@ def build_application(
 
     async def post_init(app: Application) -> None:  # type: ignore[type-arg]
         # The app is not "running" yet here, so own the task and cancel it on shutdown.
-        if app.bot_data["deps"].tick_enabled:
+        deps = app.bot_data["deps"]
+        if deps.tick_enabled:
             app.bot_data["tick_task"] = asyncio.get_running_loop().create_task(h.tick_loop(app))
+            if deps.inbox is not None:
+                app.bot_data["inbox_task"] = asyncio.get_running_loop().create_task(
+                    h.inbox_loop(app))
 
     async def post_shutdown(app: Application) -> None:  # type: ignore[type-arg]
-        task = app.bot_data.get("tick_task")
-        if task is not None:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        for name in ("tick_task", "inbox_task"):
+            task = app.bot_data.get(name)
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
 
     app = (
         Application.builder()
@@ -118,6 +124,7 @@ def build_application(
     app.add_handler(CommandHandler("stock", h.stock_command, filters=only_admins))
     app.add_handler(CommandHandler("post", h.post_command, filters=only_admins))
     app.add_handler(CommandHandler("cancel", h.cancel_command, filters=only_admins))
+    app.add_handler(CommandHandler("inbox", h.inbox_command, filters=only_admins))
     app.add_handler(CommandHandler(["pause", "resume"], h.pause_command, filters=only_admins))
     app.add_handler(MessageHandler(only_admins & filters.PHOTO, h.on_photo))
     app.add_handler(MessageHandler(only_admins & filters.TEXT & ~filters.COMMAND, h.on_text))

@@ -318,3 +318,35 @@ async def test_sold_collected_back_and_stock_from_chat(deps):
     assert "That's the listed price" in ctx.bot.messages[-1][1]
     await h.on_text(_msg("collected p-0001"), ctx)
     assert "Sale closed at KES 2,000" in ctx.bot.messages[-1][1]
+
+
+async def test_inbox_done_button_and_command(deps):
+    from baby_arb.posting.tables import Conversation, utcnow
+
+    with Session(deps.engine) as session:
+        conv = Conversation(platform="instagram", thread_id="t1", handle="@test_buyer",
+                            last_inbound_at=utcnow())
+        session.add(conv)
+        session.commit()
+        conv_id = conv.id
+    ctx = _context(deps)
+    listing = _msg("/inbox")
+    await h.inbox_command(listing, ctx)
+    reply = listing.effective_message.reply_text.call_args[0][0]
+    assert "1 open DM thread" in reply and "@test_buyer" in reply
+    assert "INBOX_ENABLED=false" in reply  # deps.inbox is None here
+
+    press = _press(f"a:idone:{conv_id}")
+    press.callback_query.edit_message_text = AsyncMock()
+    await h.on_button(press, ctx)
+    text = press.callback_query.edit_message_text.call_args[0][0]
+    assert "✅ done" in text
+    with Session(deps.engine) as session:
+        assert session.get(Conversation, conv_id).status == "DONE"
+
+    stranger = _press(f"a:iopen:{conv_id}", user=STRANGER)
+    stranger.callback_query.edit_message_text = AsyncMock()
+    await h.on_button(stranger, ctx)
+    stranger.callback_query.edit_message_text.assert_not_called()
+    with Session(deps.engine) as session:
+        assert session.get(Conversation, conv_id).status == "DONE"

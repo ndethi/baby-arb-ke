@@ -292,3 +292,39 @@ class SellerFee(SQLModel, table=True):
     mpesa_ref: str = Field(max_length=12)
     recorded_by: str
     paid_at: datetime = Field(default_factory=utcnow, sa_type=UTCDateTime)
+
+
+class Conversation(SQLModel, table=True):
+    """One buyer DM thread on Instagram or the Facebook Page (Phase 5 inbox bridge).
+
+    `handle` is the buyer's public name or username, shown on the ops card only.
+    """
+
+    __tablename__ = "conversations"
+    __table_args__ = (UniqueConstraint("platform", "thread_id"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    platform: str = Field(max_length=10)  # instagram | messenger
+    thread_id: str  # Meta's conversation id
+    handle: str | None = None
+    listing_code: str | None = Field(default=None, max_length=16)
+    status: str = Field(default="OPEN", max_length=8, index=True)  # OPEN | DONE
+    last_inbound_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    last_outbound_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    card_message_id: int | None = None  # the ops-group card, edited in place
+    created_at: datetime = Field(default_factory=utcnow, sa_type=UTCDateTime)
+
+
+class InboxMessage(SQLModel, table=True):
+    """One message in a buyer thread. `text` is cleared after 60 days (Kenya DPA 2019)."""
+
+    __tablename__ = "messages"
+
+    id: int | None = Field(default=None, primary_key=True)
+    conversation_id: int = Field(foreign_key="conversations.id", index=True)
+    meta_mid: str = Field(unique=True)
+    direction: str = Field(max_length=3)  # in | out
+    text: str | None = None
+    has_attachment: bool = False
+    sent_by: str | None = None  # out only: "app" (typed in Meta's app) or an admin id
+    at: datetime = Field(sa_type=UTCDateTime)

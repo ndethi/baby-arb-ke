@@ -102,6 +102,22 @@ class OpsSender:
         result: dict[str, Any] = self._post("sendMessage", json=payload)
         return result
 
+    def edit_message_text(
+        self, chat_id: int, message_id: int, text: str,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> None:
+        """Replace the text (and buttons) of a message the bot sent.
+
+        Raises:
+            DestinationNotAllowedError: chat_id is not allow-listed.
+            TelegramSendError: Telegram refused, e.g. "message is not modified".
+        """
+        self._check(chat_id)
+        payload: dict[str, Any] = {"chat_id": chat_id, "message_id": message_id, "text": text}
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        self._post("editMessageText", json=payload)
+
     def send_video(self, chat_id: int, path: Path, caption: str | None = None) -> dict[str, Any]:
         """Send one local MP4; returns Telegram's `result` object.
 

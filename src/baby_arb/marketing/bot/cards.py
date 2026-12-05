@@ -106,5 +106,6 @@ Label photo (model number for recalls): send it with the caption  label P-0007
 Seller listings: seller L-0003 0712345678 yes (WhatsApp + may buyers get it) ·
   fee L-0003 500 QAB12CD34E · seller L-0003 (what to tell a buyer)
 /stock  what's live and sold  /week  this week's slots      /slots  the calendar file
+/inbox  open buyer DMs (/inbox forget <#> deletes one)
 /pause /resume  scheduled messages      /cancel  drop a pending question
 /ping  check the bot"""
