@@ -275,6 +275,15 @@ async def _finish_album(context: ContextTypes.DEFAULT_TYPE, deps: BotDeps, chat_
 
 # --------------------------------------------------------------------------- text
 
+def _replied_code(msg: Any) -> str | None:
+    """The listing code in the bot message `msg` replies to, else None."""
+    target = getattr(msg, "reply_to_message", None)
+    if target is None or not getattr(getattr(target, "from_user", None), "is_bot", False):
+        return None
+    m = re.search(CODE, (target.text or "") + " " + (target.caption or ""), re.IGNORECASE)
+    return m.group(1).upper() if m else None
+
+
 async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Text commands (move/skip/posted) and answers to pending questions."""
     msg, user = update.effective_message, update.effective_user
@@ -314,6 +323,12 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     pending = _get_await(deps, chat_id, user.id)
     if not pending or not pending.get("what"):
+        # A reply to one of the bot's messages about a listing (its preview, a card)
+        # is an edit of that listing: "christmas look", "price bigger"...
+        if (code := _replied_code(msg)) is not None:
+            await context.bot.send_message(chat_id, f"Editing {code}…")
+            result = await run_flow(deps, actor, lambda ctx: pl.edit(ctx, code, text))
+            await _respond(context, deps, chat_id, user.id, result)
         return
     what, code = pending["what"], pending.get("code") or ""
     if what in ANSWERS:

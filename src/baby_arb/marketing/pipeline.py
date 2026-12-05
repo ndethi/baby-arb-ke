@@ -751,12 +751,14 @@ def _season_lines(ctx: Context, listing: Listing) -> list[str]:
     layout = load_layout(listing.layout, [])
     if layout.season in seasons.THEMES:
         theme = seasons.THEMES[layout.season]
-        return [f"{theme.emoji} {theme.label} look is on. Reply 'no season' to remove it."]
+        return [f"{theme.emoji} {theme.label} look is on. Reply 'no season' to this message "
+                "to remove it."]
     if layout.template != "studio":
         return []
     today = ctx.now.astimezone(NAIROBI).date()
     return [f"{seasons.THEMES[n].emoji} In season: reply '{seasons.THEMES[n].label.lower()} look' "
-            f"for the {seasons.THEMES[n].label} graphics." for n in seasons.suggest(today)]
+            f"to this message (or tap ✏️ Edit) for the {seasons.THEMES[n].label} graphics. "
+            f"Next time, add #{n} to the drop line." for n in seasons.suggest(today)]
 
 
 def _host(url: str) -> str:

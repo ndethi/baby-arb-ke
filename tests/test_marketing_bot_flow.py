@@ -350,3 +350,28 @@ async def test_inbox_done_button_and_command(deps):
     stranger.callback_query.edit_message_text.assert_not_called()
     with Session(deps.engine) as session:
         assert session.get(Conversation, conv_id).status == "DONE"
+
+
+async def test_reply_to_a_preview_is_an_edit_without_tapping_edit(deps):
+    ctx = _context(deps)
+    await _album(ctx)
+    await h.on_text(_msg("Graco Modes stroller"), ctx)
+    before = len(ctx.bot.messages)
+
+    # Plain text with nothing pending and no reply is still ignored (admins chat here).
+    await h.on_text(_msg("christmas look"), ctx)
+    assert len(ctx.bot.messages) == before
+
+    # A reply to someone else's message is not an edit either.
+    human = _msg("christmas look")
+    human.effective_message.reply_to_message = SimpleNamespace(
+        text="P-0001 looks great", caption=None, from_user=SimpleNamespace(is_bot=False))
+    await h.on_text(human, ctx)
+    assert len(ctx.bot.messages) == before
+
+    reply = _msg("christmas look")
+    reply.effective_message.reply_to_message = SimpleNamespace(
+        text=None, caption="P-0001 · preview round 1", from_user=SimpleNamespace(is_bot=True))
+    await h.on_text(reply, ctx)
+    assert ctx.bot.messages[before][1] == "Editing P-0001…"
+    assert any("Christmas" in m[1] for m in ctx.bot.messages[before + 1:])

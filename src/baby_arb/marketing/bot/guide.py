@@ -44,12 +44,13 @@ PAGES: dict[str, Page] = {
 4. It runs the safety checks (recalls, never-sell list), then sends a preview: graphics, captions and a proposed time.
 5. Tap ✅ Approve. That books the slot. Nothing is posted before you approve.""",
                  ("preview", "schedule", "safety"), ("new", "photo", "photos", "album", "list")),
-    "preview": Page("✏️ Fix a preview", """Tap ✏️ Edit and say what to change in plain words, e.g.
+    "preview": Page("✏️ Fix a preview", """Tap ✏️ Edit (or reply to the preview) and say what to change in plain words, e.g.
  • price 1800 · grade A · title Graco FastAction stroller
  • price bigger · move price to top right · hide the details
  • use photo 3 as main · crop photo 2 to the top
  • drop 'washed' from the caption
  • use the classic template / use the studio template
+ • christmas look / no season (or add #xmas to the drop line when you send the photos)
 You get a new round to check. Repeat until it looks right, then ✅ Approve.
 ❌ Reject drops it (a reason helps the bot learn). 'show P-0007' resends a preview.""",
                     ("post", "schedule"), ("edit", "change", "fix", "reject", "show")),
