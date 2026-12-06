@@ -5,7 +5,9 @@
 <!-- babyReShop KE "studio" listing graphic, template version {{ template_version }}.
      Feed: full-bleed photo with top and bottom scrims. Story / TikTok: the whole
      photo on a rounded card over a blurred copy of itself, so nothing is cropped.
-     The photo itself is never altered. Elements carry data-el for checks.py. -->
+     With an AI backdrop (backdrop_src), a pre-made empty scene replaces the blurred
+     copy and the feed uses the card too. The photo itself is never altered.
+     Elements carry data-el for checks.py. -->
 <style>
   :root {
     --ink: #1b2130;
@@ -24,6 +26,7 @@
 
   .bg { position: absolute; inset: -80px; background: url("{{ hero_src }}") center / cover no-repeat;
         filter: blur(48px) brightness(0.55) saturate(1.15); }
+  .bg.scene { inset: 0; background-image: url("{{ backdrop_src }}"); filter: saturate(1.05); }
   .full { position: absolute; inset: 0; }
   .full img { width: 100%; height: 100%; object-fit: cover; object-position: {{ focus }}; display: block; }
   .scrim-top { position: absolute; left: 0; right: 0; top: 0; height: 300px;
@@ -136,7 +139,7 @@
 {%- endmacro %}
 <body class="{{ layer }}">
   {% if fmt == 'end' %}
-  <div class="bg"></div>
+  <div class="bg{{ ' scene' if backdrop_src }}"></div>
   {% if deco %}<div class="deco">{% for d in deco %}{{ shape(d) }}{% endfor %}</div>{% endif %}
   <div class="end">
     <div class="logo">babyReShop <b>KE</b></div>
@@ -144,10 +147,11 @@
     <div class="line">More preloved finds on @babyreshopke</div>
   </div>
   {% else %}
-  {% if fmt == 'feed' %}
+  {% set card = fmt != 'feed' or backdrop_src %}
+  {% if not card %}
   <div class="full" data-el="photo"><img src="{{ hero_src }}" alt=""></div>
   {% else %}
-  <div class="bg"></div>
+  <div class="bg{{ ' scene' if backdrop_src }}"></div>
   {% endif %}
   <div class="scrim-top"></div>
   <div class="scrim-bottom"></div>
@@ -158,7 +162,7 @@
       <div class="code" data-el="code">{{ code }}</div>
     </div>
     {% if season and season_badge %}<div class="ribbon" data-el="season">{{ season.emoji }} {{ season.badge }}</div>{% endif %}
-    <div class="card">{% if fmt != 'feed' %}<img data-el="photo" src="{{ hero_src }}" alt="">{% endif %}</div>
+    <div class="card">{% if card %}<img data-el="photo" src="{{ hero_src }}" alt="">{% endif %}</div>
     <div class="stack">
       {% if seller %}<div class="seller-tag" data-el="seller_tag">Seller listing</div>{% endif %}
       {% if details %}

@@ -11,7 +11,9 @@ The details strip shows up to MAX_CHIPS short looked-up facts ("6m+", "45x42x34
 cm") above the price; facts come with a source and the admin sees them on the
 preview before anything is posted.
 
-Real photos only: the template frames the photo and never alters it. The
+Real photos only: the template frames the photo and never alters it. With
+AI backdrops on (render/backdrops.py), an empty pre-made scene replaces the
+blurred copy behind the photo card, and the feed uses the card too. The
 "new in Nairobi from KES X" anchor appears only when the admin gave a
 reference price. Deterministic: no model calls.
 
@@ -32,7 +34,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from playwright.sync_api import Browser, Page, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
-from baby_arb.marketing.render import seasons
+from baby_arb.marketing.render import backdrops, seasons
 from baby_arb.marketing.render.checks import MEASURE_JS, MIN_TEXT_PX, Expectation, check_asset
 from baby_arb.marketing.render.layout import (
     MAX_STEP,
@@ -161,12 +163,15 @@ def _env() -> Environment:
 
 def build_context(
     view: ListingView, layout: Layout, fmt: Format, photo: Path, focus: Focus, first: bool,
-    details_frame: bool = False,
+    details_frame: bool = False, backdrop: Path | None = None,
 ) -> dict[str, Any]:
     """Template variables for one asset.
 
-    `details_frame` marks the TikTok frame that carries the details strip.
+    `details_frame` marks the TikTok frame that carries the details strip;
+    `backdrop` is an AI scene to put behind the photo card (studio template).
     """
+    if layout.template != "studio":
+        backdrop = None
     px = {el: px_for(el, layout.step(el)) for el in BASE_PX}
     show_price = view.price is not None and not view.content and (fmt.name != "tiktok" or first)
     needs_cta = fmt.name in {"feed", "story"} and not view.content
@@ -216,7 +221,8 @@ def build_context(
         "scrim_bottom": round(fmt.height * (0.55 if fmt.name == "feed" else 0.5)),
         "cta_gap": 18,
         "layer": "all",
-        **_season_context(layout, fmt),
+        "backdrop_src": backdrop.resolve().as_uri() if backdrop else None,
+        **_season_context(layout, fmt, backdrop is not None),
     }
 
 
@@ -232,8 +238,11 @@ def _header_boxes(fmt: Format) -> tuple[seasons.Box, ...]:
             (fmt.width - fmt.margin_x - 280, top, fmt.width - fmt.margin_x + 16, bottom), ribbon)
 
 
-def _season_context(layout: Layout, fmt: Format) -> dict[str, Any]:
-    """Seasonal look (studio template only): theme colours, ribbon, decorations."""
+def _season_context(layout: Layout, fmt: Format, scene: bool = False) -> dict[str, Any]:
+    """Seasonal look (studio template only): theme colours, ribbon, decorations.
+
+    On an AI scene the scene carries the season, so the drawn shapes are left out.
+    """
     theme = seasons.THEMES.get(layout.season or "")
     if theme is None or layout.template != "studio":
         return {"season": None, "season_badge": False, "ribbon_ink": None, "deco": []}
@@ -241,9 +250,9 @@ def _season_context(layout: Layout, fmt: Format) -> dict[str, Any]:
         "season": theme,
         "season_badge": True,
         "ribbon_ink": seasons.ink_on(theme.accent),
-        "deco": seasons.decorations(theme.name, fmt.width, fmt.height,
-                                    DECO_BAND[fmt.name], fmt.name == "feed",
-                                    avoid=_header_boxes(fmt)),
+        "deco": [] if scene else seasons.decorations(
+            theme.name, fmt.width, fmt.height, DECO_BAND[fmt.name], fmt.name == "feed",
+            avoid=_header_boxes(fmt)),
     }
 
 
@@ -324,6 +333,7 @@ def render_listing(
     *,
     browser: Browser | None = None,
     channel: str | None = None,
+    backdrop_dir: Path | None = None,
 ) -> RenderResult:
     """Render feed, story and TikTok frames for one round into `out_dir`.
 
@@ -334,6 +344,7 @@ def render_listing(
         out_dir: Round directory, e.g. assets/ready/P-0007/r1.
         browser: Reuse an open browser (tests); otherwise one is launched.
         channel: Force a browser channel.
+        backdrop_dir: AI backdrop library (BACKDROPS_DIR); None renders without.
 
     Raises:
         RenderError: a photo is missing or no browser is available.
@@ -347,13 +358,22 @@ def render_listing(
 
     if browser is None:
         with open_browser(channel) as owned:
-            return render_listing(view, photos, layout, out_dir, browser=owned)
+            return render_listing(view, photos, layout, out_dir, browser=owned,
+                                  backdrop_dir=backdrop_dir)
 
     env = _env()
     template = env.get_template(TEMPLATE_FILES.get(layout.template, "listing.html.j2"))
     result = RenderResult()
     work = out_dir / "_html"
     work.mkdir(parents=True, exist_ok=True)
+    use_scene = (backdrop_dir is not None and layout.template == "studio"
+                 and layout.shown("backdrop"))
+
+    def scene(fmt_name: str) -> Path | None:
+        if not use_scene or backdrop_dir is None:
+            return None
+        return backdrops.pick(backdrop_dir, layout.season, fmt_name, view.code)
+
     page = browser.new_page(device_scale_factor=1)
     try:
         jobs: list[tuple[str, Format, int, bool, Path]] = [
@@ -364,7 +384,8 @@ def render_listing(
             jobs.append((f"tiktok_{i}", TIKTOK, n, i == 1, out_dir / "tiktok" / f"{i:02d}.png"))
         for name, fmt, n, first, out in jobs:
             ctx = build_context(view, layout, fmt, photos[n], layout.crops.get(n, "center"),
-                                first, details_frame=name == "tiktok_2")
+                                first, details_frame=name == "tiktok_2",
+                                backdrop=scene(fmt.name))
             exp = Expectation(
                 width=fmt.width,
                 height=fmt.height,
@@ -389,7 +410,8 @@ def render_listing(
                        work / f"{name}_chrome_clean.html", clean_chrome_path(out), size, True)
         if layout.template == "studio":
             ctx = build_context(view, layout, TIKTOK, photos[order[0]],
-                                layout.crops.get(order[0], "center"), True)
+                                layout.crops.get(order[0], "center"), True,
+                                backdrop=scene("end"))
             _shoot(page, template.render(**{**ctx, "fmt": "end"}), work / "end.html",
                    end_card_path(out_dir / "tiktok"), (TIKTOK.width, TIKTOK.height))
     finally:

@@ -28,7 +28,7 @@ and the posting scaffold's auto-pricing), this spec wins.
 ## 2. Principles and hard rules
 
 - **Humans decide.** Nothing is published, nothing is sent to a buyer (beyond the safe automatic tier), and no spend changes without an admin action in Telegram.
-- **Real photos only.** No AI-generated product images or video. Graphics frame the real photos and never alter the item.
+- **Real photos only.** No AI-generated product images or video. Graphics frame the real photos and never alter the item. An AI model may draw an *empty* backdrop scene behind the photo card (`render/backdrops.py`, trial since 2026-12-06): it never sees or draws the item, scenes come from a pre-made library the admin can prune, and the usual preview and approval still apply.
 - **Safety first.** BLOCK items can never be approved. REVIEW items and unknown recall status need an explicit admin "yes, override".
 - **Deterministic by default.** Rendering, database work, publishing, scheduling and reports are plain Python with no model calls. A model is used only where judgement is needed (section 10).
 - **Meta account safety.** Use official APIs only, read data no more often than needed (ads once a day), no scraping, no bulk messaging.
