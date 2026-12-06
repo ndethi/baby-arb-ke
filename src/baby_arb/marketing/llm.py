@@ -9,10 +9,13 @@
 - Every attempt is written to `llm_calls` (ok, error or capped).
 - Never raises for provider problems: callers get `degraded=True` and must
   fall back to asking the admin or a fixed template.
+- `generate_image` (Gemini "Nano Banana") draws backdrops only; it shares the
+  same cap and log, at IMAGE_PRICE_USD per image.
 """
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
@@ -40,6 +43,8 @@ PROVIDERS: dict[str, str] = {
 }
 
 TIMEOUT_SECONDS = 60.0
+GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
+IMAGE_TIMEOUT_SECONDS = 120.0
 
 
 @dataclass(frozen=True)
@@ -50,6 +55,17 @@ class LLMResult:
     degraded: bool
     reason: str | None = None
     provider: str | None = None
+    model: str | None = None
+
+
+@dataclass(frozen=True)
+class ImageResult:
+    """Outcome of an image generation call."""
+
+    data: bytes | None
+    degraded: bool
+    reason: str | None = None
+    mime: str | None = None
     model: str | None = None
 
 
@@ -185,3 +201,87 @@ def complete(
     reason = "; ".join(errors) or "no provider configured"
     logger.warning("LLM degraded", purpose=purpose, reason=reason)
     return LLMResult(None, True, reason)
+
+
+def _over_cap(settings: Settings, session: Session, now: datetime) -> str | None:
+    """Why no call may be made now, or None."""
+    spent, calls = usage_today(session, now)
+    if spent >= settings.llm_daily_cap_usd or calls >= settings.llm_daily_call_cap:
+        return f"daily cap reached ({calls} calls, ${spent:.4f})"
+    return None
+
+
+def _image_part(body: dict[str, Any]) -> tuple[bytes, str]:
+    """The first inline image in a generateContent response."""
+    for cand in body.get("candidates") or []:
+        for part in (cand.get("content") or {}).get("parts") or []:
+            inline = part.get("inlineData") or part.get("inline_data")
+            if inline and inline.get("data"):
+                mime = str(inline.get("mimeType") or inline.get("mime_type") or "image/png")
+                return base64.b64decode(inline["data"], validate=True), mime
+    reason = (body.get("promptFeedback") or {}).get("blockReason")
+    raise ValueError(f"no image in response{f' (blocked: {reason})' if reason else ''}")
+
+
+def generate_image(
+    purpose: str,
+    prompt: str,
+    *,
+    aspect_ratio: str,
+    settings: Settings | None = None,
+    engine: Engine | None = None,
+    client: httpx.Client | None = None,
+    now: datetime | None = None,
+) -> ImageResult:
+    """Generate one image with the configured Gemini image model.
+
+    Args:
+        purpose: Short label logged with the call (e.g. "backdrop").
+        prompt: The text prompt. Callers must never ask for the product itself.
+        aspect_ratio: "4:5", "9:16", ...
+        settings: Override settings (tests).
+        engine: Override database engine (tests).
+        client: Override HTTP client (tests).
+        now: Override the current time (tests).
+
+    Returns:
+        ImageResult with the image bytes, or degraded=True and a reason. Never
+        raises for cap, configuration or provider errors.
+    """
+    settings = settings or get_settings()
+    now = now or utcnow()
+    model = settings.image_model
+    with Session(engine or get_engine()) as session:
+        reason = _over_cap(settings, session, now)
+        if reason:
+            _log(session, purpose=purpose, provider="gemini", model=model, status="capped",
+                 error=reason, at=now)
+            return ImageResult(None, True, reason)
+        if not settings.gemini_api_key:
+            return ImageResult(None, True, "gemini: not configured (GEMINI_API_KEY)")
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"responseModalities": ["IMAGE"],
+                                 "imageConfig": {"aspectRatio": aspect_ratio}},
+        }
+        owns_client = client is None
+        http = client or httpx.Client(timeout=IMAGE_TIMEOUT_SECONDS)
+        try:
+            resp = http.post(f"{GEMINI_BASE}/models/{model}:generateContent",
+                             headers={"x-goog-api-key": settings.gemini_api_key}, json=payload)
+            resp.raise_for_status()
+            data, mime = _image_part(resp.json())
+        # binascii.Error (bad base64) is a ValueError.
+        except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
+            # The key travels in a header, so it is never part of an error message.
+            message = f"{type(exc).__name__}: {str(exc)[:200]}"
+            _log(session, purpose=purpose, provider="gemini", model=model, status="error",
+                 error=message, at=now)
+            logger.warning("image degraded", purpose=purpose, reason=message)
+            return ImageResult(None, True, f"gemini: {message}")
+        finally:
+            if owns_client:
+                http.close()
+        _log(session, purpose=purpose, provider="gemini", model=model, status="ok",
+             cost_usd=settings.image_price_usd, at=now)
+        return ImageResult(data, False, None, mime, model)

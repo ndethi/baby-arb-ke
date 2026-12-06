@@ -27,6 +27,7 @@ from baby_arb.marketing.llm import complete
 from baby_arb.marketing.lookup import make_lookup
 from baby_arb.marketing.publish import make_inbox, make_meta
 from baby_arb.marketing.recall import make_recall
+from baby_arb.marketing.render.backdrops import backdrop_dir
 from baby_arb.marketing.render.static import render_listing
 from baby_arb.marketing.tiktok import make_tiktok
 from baby_arb.storage.db import get_engine
@@ -60,7 +61,8 @@ def make_deps(settings: Settings, access: Access, tick_enabled: bool = True) -> 
         assets_dir=Path(settings.marketing_assets_dir),
         access=access,
         ops_chat_id=settings.telegram_ops_chat_id,
-        renderer=partial(render_listing, channel=settings.render_browser_channel),
+        renderer=partial(render_listing, channel=settings.render_browser_channel,
+                         backdrop_dir=backdrop_dir(settings)),
         completer=complete,
         notifier_factory=lambda: OpsSender(token, access),
         lookup=make_lookup(settings.brave_search_api_key, engine, settings.brave_daily_call_cap),

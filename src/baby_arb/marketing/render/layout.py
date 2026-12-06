@@ -1,7 +1,7 @@
 """Per-listing render state that edit operations change (stored in listings.layout).
 
 Elements: price, code, condition, cta, anchor, seller_tag, details (the strip
-of short looked-up facts). Sizes are steps
+of short looked-up facts), backdrop (the AI scene, on/off only). Sizes are steps
 (-2..+3) around each element's base size; positions are corners; toggles
 switch optional elements. `code`, `price` and `seller_tag` cannot be
 toggled off because the creative checks require them.
@@ -13,9 +13,10 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-Element = Literal["price", "code", "condition", "cta", "anchor", "seller_tag", "details"]
+Element = Literal["price", "code", "condition", "cta", "anchor", "seller_tag", "details",
+                  "backdrop"]
 ELEMENTS: tuple[Element, ...] = ("price", "code", "condition", "cta", "anchor", "seller_tag",
-                                 "details")
+                                 "details", "backdrop")
 Position = Literal["top-left", "top-right", "bottom-left", "bottom-right"]
 POSITIONS: tuple[Position, ...] = ("top-left", "top-right", "bottom-left", "bottom-right")
 Focus = Literal["center", "top", "bottom", "left", "right"]
@@ -23,11 +24,12 @@ FOCI: tuple[Focus, ...] = ("center", "top", "bottom", "left", "right")
 Template = Literal["classic", "bold", "studio"]
 TEMPLATES: tuple[Template, ...] = ("classic", "bold", "studio")
 
-TOGGLEABLE: frozenset[str] = frozenset({"condition", "cta", "anchor", "details"})
+# "backdrop": the AI scene behind the photo card (only when BACKDROPS_ENABLED).
+TOGGLEABLE: frozenset[str] = frozenset({"condition", "cta", "anchor", "details", "backdrop"})
 MOVABLE: frozenset[str] = frozenset({"price", "code", "condition"})
 MIN_STEP, MAX_STEP = -2, 3
 
-TEMPLATE_VERSION = 4  # 2: details strip; 3: studio template; 4: seasonal looks
+TEMPLATE_VERSION = 5  # 2: details strip; 3: studio; 4: seasonal looks; 5: AI backdrops
 
 DEFAULT_POSITIONS: dict[str, Position] = {
     "price": "bottom-left", "code": "top-right", "condition": "top-left",

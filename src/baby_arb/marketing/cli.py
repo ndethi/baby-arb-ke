@@ -23,6 +23,8 @@ console = Console()
 mkt_app = typer.Typer(help="Marketing engine commands (docs/marketing/ENGINE_SPEC.md).")
 cal_app = typer.Typer(help="Content calendar (config/calendar.yaml).")
 mkt_app.add_typer(cal_app, name="cal")
+bd_app = typer.Typer(help="AI backdrop library (render/backdrops.py).")
+mkt_app.add_typer(bd_app, name="backdrops")
 bot_app = typer.Typer(help="Shop Telegram bot.")
 
 T = TypeVar("T")
@@ -39,6 +41,7 @@ def _run(fn: Callable[[Any], T]) -> T:
     from baby_arb.marketing.calendar import load_config
     from baby_arb.marketing.lookup import make_lookup
     from baby_arb.marketing.recall import make_recall
+    from baby_arb.marketing.render.backdrops import backdrop_dir
     from baby_arb.marketing.render.static import render_listing
     from baby_arb.posting.tables import utcnow
     from baby_arb.storage.db import get_engine
@@ -49,7 +52,8 @@ def _run(fn: Callable[[Any], T]) -> T:
         ctx = pl.Context(
             session=session, cfg=load_config(), assets_dir=Path(settings.marketing_assets_dir),
             actor="cli", now=utcnow(),
-            renderer=partial(render_listing, channel=settings.render_browser_channel),
+            renderer=partial(render_listing, channel=settings.render_browser_channel,
+                             backdrop_dir=backdrop_dir(settings)),
             lookup=make_lookup(settings.brave_search_api_key, engine,
                                settings.brave_daily_call_cap),
             recall=make_recall(),
@@ -544,6 +548,57 @@ def llm_check() -> None:
         console.print(f"[yellow]Degraded: {result.reason}[/yellow]")
         raise typer.Exit(code=1)
     console.print(f"[green]{result.provider} / {result.model}:[/green] {result.text}", emoji=False)
+
+
+@bd_app.command("make")
+def backdrops_make(
+    look: Annotated[str, typer.Option(help="everyday or a season (xmas, easter, ...)")] = "everyday",
+    aspect: Annotated[str, typer.Option(help="4:5 (feed) or 9:16 (story, TikTok)")] = "both",
+    count: Annotated[int, typer.Option(help="Scenes per aspect (1-6)")] = 2,
+) -> None:
+    """Generate empty backdrop scenes with the Gemini image model (counts against the cap).
+
+    The scenes never show the item; look at them with `mkt backdrops list` and
+    delete any you don't like before switching BACKDROPS_ENABLED on.
+    """
+    from baby_arb.marketing.llm import generate_image
+    from baby_arb.marketing.render import backdrops as bd
+    from baby_arb.marketing.render import seasons
+
+    settings = get_settings()
+    look = look if look == bd.EVERYDAY else (seasons.find(look) or look)
+    aspects = ["4:5", "9:16"] if aspect == "both" else [aspect]
+    failed = False
+    for a in aspects:
+        try:
+            res = bd.make(Path(settings.backdrops_dir), look, a, count,
+                          lambda prompt, ratio: generate_image("backdrop", prompt,
+                                                               aspect_ratio=ratio))
+        except ValueError as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(code=1) from None
+        for path in res.written:
+            console.print(f"[green]wrote[/green] {path}")
+        for err in res.errors:
+            console.print(f"[yellow]{look} {a}: {err}[/yellow]")
+            failed = True
+    if failed:
+        raise typer.Exit(code=1)
+
+
+@bd_app.command("list")
+def backdrops_list() -> None:
+    """Show the scenes in the library, per look and aspect."""
+    from baby_arb.marketing.render import backdrops as bd
+
+    settings = get_settings()
+    root = Path(settings.backdrops_dir)
+    state = "on" if settings.backdrops_enabled else "off (BACKDROPS_ENABLED=false)"
+    console.print(f"Library {root}, used in renders: {state}")
+    for look in bd.LOOKS:
+        for a in ("4:5", "9:16"):
+            for path in bd.library(root, look, a):
+                console.print(f"  {look:<15} {a:<5} {path}")
 
 
 def db_upgrade(

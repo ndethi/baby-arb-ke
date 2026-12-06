@@ -79,6 +79,13 @@ class Settings(BaseSettings):
     llm_price_out_per_mtok: Decimal = Field(default=Decimal("0"))
     nvidia_api_key: str | None = None
     openrouter_api_key: str | None = None
+    # AI backdrops (render/backdrops.py): Gemini image model, same daily cap as above.
+    # Draws empty seasonal scenes only; the real photo goes on top, unaltered.
+    gemini_api_key: str | None = None
+    image_model: str = "gemini-2.5-flash-image"
+    image_price_usd: Decimal = Field(default=Decimal("0.039"))  # per generated image
+    backdrops_enabled: bool = False  # use the library in renders (off: blurred photo)
+    backdrops_dir: str = "data/cache/backdrops"  # gitignored library of approved scenes
 
     # Phase 1 rendering. Photos land in <assets>/raw/<code>/, renders in
     # <assets>/ready/<code>/r<round>/ (both gitignored).
