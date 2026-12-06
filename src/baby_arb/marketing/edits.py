@@ -69,6 +69,7 @@ class EditPlan:
 # --------------------------------------------------------------------------- rules
 
 _ELEMENT_WORDS: list[tuple[str, str]] = [
+    (r"(?:ai |nano banana |scene )?(?:backdrop|background)s?(?: scene)?|ai scene", "backdrop"),
     (r"details?|specs?|spec strip|info strip|chips?|stickers?", "details"),
     (r"seller tag|seller label", "seller_tag"),
     (r"call to action|cta|dm (?:strip|bar|line)|bottom (?:bar|strip)|buy (?:strip|bar)", "cta"),
@@ -247,7 +248,7 @@ into operations. Allowed operations only (JSON list):
 {"op":"reorder_photos","value":[photo numbers]}
 {"op":"resize","target":<price|code|condition|cta|anchor|seller_tag|details>,"value":"up"|"down"}
 {"op":"move","target":<price|code|condition>,"value":<top-left|top-right|bottom-left|bottom-right>}
-{"op":"toggle","target":<condition|cta|anchor|details>,"value":"on"|"off"}
+{"op":"toggle","target":<condition|cta|anchor|details|backdrop>,"value":"on"|"off"}  (backdrop: the AI background scene)
 {"op":"set_template","value":"classic"|"bold"|"studio"}
 {"op":"rewrite_caption","target":"ig"|"tiktok"|"all","value":"<instruction>"}
 {"op":"crop","target":"<photo number>","value":<center|top|bottom|left|right>}
@@ -344,7 +345,7 @@ def validate_op(op: EditOp, raw_text: str, state: dict[str, Any]) -> list[str]:
         if len(set(op.value)) != len(op.value):
             return ["a photo appears twice in the order"]
     elif op.op == "resize":
-        if op.target not in ELEMENTS or op.value not in {"up", "down"}:
+        if op.target not in ELEMENTS or op.target == "backdrop" or op.value not in {"up", "down"}:
             return [f"can't resize {op.target}"]
     elif op.op == "move":
         if op.target not in MOVABLE or op.value not in POSITIONS:
@@ -378,7 +379,8 @@ def validate_op(op: EditOp, raw_text: str, state: dict[str, Any]) -> list[str]:
 
 _ELEMENT_LABEL = {"details": "details strip",
                   "price": "price badge", "code": "code", "condition": "condition badge",
-                  "cta": "DM strip", "anchor": "'new in Nairobi' line", "seller_tag": "seller tag"}
+                  "cta": "DM strip", "anchor": "'new in Nairobi' line", "seller_tag": "seller tag",
+                  "backdrop": "AI background"}
 
 
 def describe(op: EditOp) -> str:

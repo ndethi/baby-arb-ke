@@ -51,6 +51,7 @@ PAGES: dict[str, Page] = {
  • drop 'washed' from the caption
  • use the classic template / use the studio template
  • christmas look / no season (or add #xmas to the drop line when you send the photos)
+ • no ai background / bring back the background (when AI scenes are on)
 You get a new round to check. Repeat until it looks right, then ✅ Approve.
 ❌ Reject drops it (a reason helps the bot learn). 'show P-0007' resends a preview.""",
                     ("post", "schedule"), ("edit", "change", "fix", "reject", "show")),
