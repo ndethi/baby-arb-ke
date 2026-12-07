@@ -106,12 +106,16 @@ They use the teaser (Mon), tip (Wed) and behind-the-scenes (Sat) slots. No price
                     ("schedule",), ("teaser", "tip", "behind", "content")),
     "dms": Page("📨 Buyer DMs", """When a buyer DMs @babyreshopke or the Facebook Page, a card lands here within ~2 minutes:
 who wrote, which item (if they mention a code like P-0005 or p5), and the last few messages.
- • Answer in the Instagram or Facebook app for now; the card updates with your reply (🏪).
+ • The card suggests a reply: 💡 a ready answer (still there? price? sold?) or ✍️ a draft
+   written from the listing. 🙋 means it needs you (haggling, a problem, "where?").
+ • Tap 📤 Send to send the suggestion, or reply to the card with your own words to send those.
+   Nothing goes to a buyer without your tap. Sending only works within 24 hours of their last message.
+ • You can still answer in the Instagram or Facebook app; the card updates with your reply (🏪).
  • When the buyer writes again you get a fresh card; the old one points to it.
  • Tap ✅ Done when it's handled (↩️ Reopen undoes it). /inbox lists open threads.
  • A buyer asks to be deleted: /inbox forget <#> (the # is on the card).
 Message text is wiped after 60 days. Until Meta approves the app, only DMs from people with a role on the app show up.""",
-                ("sold", "status"), ("inbox", "dm", "dms", "messages", "forget", "buyer")),
+                ("sold", "status"), ("inbox", "dm", "dms", "messages", "forget", "buyer", "send", "reply")),
     "status": Page("📋 Where things stand", """ • Tap 'What's waiting on me?' below for your to-do list.
  • /stock: what's live, days since posting, sold but not collected.
  • /week: this week's slots.
