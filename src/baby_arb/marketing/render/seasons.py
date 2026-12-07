@@ -95,6 +95,39 @@ THEMES: dict[str, Theme] = {t.name: t for t in (
 )}
 SEASONS: tuple[str, ...] = tuple(THEMES)
 
+# Panel template: the colour of the bottom panel per look (white text, light price on it).
+PANEL_DEFAULT = "#1b2130"
+PANELS: dict[str, str] = {
+    "xmas": "#123526", "new_year": "#1f2a5a", "easter": "#4a3880", "mothers_day": "#7a2a4c",
+    "fathers_day": "#1d3f66", "back_to_school": "#1f5a3d", "black_friday": "#111111",
+    "eid": "#0d4d3a", "kenya": "#1b1b1b", "offer": "#3a1d12",
+}
+
+
+def luminance(color: str) -> float:
+    """Relative luminance of a #rrggbb colour (0 black .. 1 white)."""
+    r, g, b = (int(color[i:i + 2], 16) / 255 for i in (1, 3, 5))
+
+    def lin(c: float) -> float:
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+
+
+def panel_colors(theme: Theme | None) -> dict[str, str]:
+    """Panel, price and call-to-action colours for the panel template.
+
+    The call to action uses the theme's CTA colour unless it would vanish into
+    the panel (Black Friday's black on black); then the accent with readable ink.
+    """
+    if theme is None:
+        return {"panel": PANEL_DEFAULT, "price": "#ffd84d", "cta": "#f0643c", "cta_ink": "#ffffff"}
+    panel = PANELS.get(theme.name, PANEL_DEFAULT)
+    cta = theme.cta
+    if abs(luminance(cta) - luminance(panel)) < 0.1:
+        cta = theme.accent
+    return {"panel": panel, "price": theme.tag, "cta": cta, "cta_ink": ink_on(cta)}
+
 
 def ink_on(color: str) -> str:
     """Dark or white text, whichever reads better on a #rrggbb colour."""

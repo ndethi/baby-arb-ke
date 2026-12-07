@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- babyReShop KE "panel" listing graphic, template version {{ template_version }}.
+     Top: the whole photo on a rounded card over a scene (an AI backdrop when one is
+     set, else a blurred copy of the photo). Bottom: a solid shop panel with the
+     title, condition, details, price and call to action. The photo itself is never
+     altered. Elements carry data-el for checks.py. -->
+{% set panel_content = {'feed': 220, 'story': 250, 'tiktok': 300, 'end': 0}[fmt] %}
+{# Story and TikTok: the panel floats and stops above the app's own UI at the bottom. #}
+{% set panel_gap = {'feed': 0, 'story': cta_bottom - 24, 'tiktok': safe_bottom - 60, 'end': 0}[fmt] %}
+<style>
+  :root {
+    --ink: #1b2130;
+    --panel: {{ colors.panel }};
+    --price: {{ colors.price if not seller else '#bfe8dc' }};
+    --cta: {{ colors.cta }};
+    --cta-ink: {{ colors.cta_ink }};
+    --accent: {{ season.accent if season else '#ffd84d' }};
+    --font: "Avenir Next", "Avenir", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: {{ width }}px; height: {{ height }}px; overflow: hidden; }
+  body { background: var(--ink); font-family: var(--font); color: #fff; position: relative; }
+
+  .bg { position: absolute; inset: -80px; background: url("{{ hero_src }}") center / cover no-repeat;
+        filter: blur(48px) brightness(0.6) saturate(1.15); }
+  .bg.scene { inset: 0; background-image: url("{{ backdrop_src }}"); filter: none; }
+  .page { position: absolute; inset: 0; display: flex; flex-direction: column; }
+
+  .top { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 22px;
+         padding: {{ safe_top }}px {{ margin_x }}px 28px; }
+  .header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+  .brand { font-size: 34px; font-weight: 800; color: var(--ink); background: rgba(255, 255, 255, 0.9);
+           padding: 0.25em 0.7em; border-radius: 999px; white-space: nowrap; }
+  .brand b { color: #f0643c; font-weight: 800; }
+  .code { font-size: {{ px.code }}px; font-weight: 800; letter-spacing: 0.05em; color: var(--ink);
+          background: rgba(255, 255, 255, 0.92); padding: 0.2em 0.6em; border-radius: 999px;
+          white-space: nowrap; line-height: 1.1; }
+  .ribbon { flex: none; align-self: flex-start; font-size: {{ px.season }}px; font-weight: 800; line-height: 1.1;
+            color: {{ ribbon_ink or '#1b2130' }}; background: var(--accent); padding: 0.3em 0.8em;
+            border-radius: 999px; white-space: nowrap; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.3); }
+  .card { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  .card img { max-width: 100%; max-height: 100%; border-radius: 30px; display: block;
+              box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4); border: 6px solid rgba(255, 255, 255, 0.95); }
+
+  .panel { flex: none; position: relative; background: var(--panel);
+           border-radius: {{ '44px' if panel_gap else '44px 44px 0 0' }};
+           margin: 0 {{ 24 if panel_gap else 0 }}px {{ panel_gap }}px;
+           min-height: {{ 34 + panel_content + safe_bottom - panel_gap }}px;
+           padding: 34px {{ margin_x - (24 if panel_gap else 0) }}px {{ safe_bottom - panel_gap }}px;
+           display: flex; flex-direction: column;
+           justify-content: {{ 'center' if fmt == 'tiktok' else 'flex-end' }};
+           box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.25); }
+  .stack { display: flex; flex-direction: column; gap: 14px; align-items: flex-start; }
+  .seller-tag { font-size: {{ px.seller_tag }}px; font-weight: 800; background: #bfe8dc; color: var(--ink);
+                padding: 0.2em 0.65em; border-radius: 999px; white-space: nowrap; }
+  .title { font-size: {{ px.title }}px; font-weight: 800; line-height: 1.12; max-width: 100%;
+           display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .condition { font-size: {{ px.condition }}px; font-weight: 600; color: rgba(255, 255, 255, 0.82); white-space: nowrap; }
+  .anchor { font-size: {{ px.anchor }}px; font-weight: 600; color: rgba(255, 255, 255, 0.82); }
+  .details { display: flex; flex-wrap: wrap; gap: 10px; font-size: {{ px.details }}px; font-weight: 700; line-height: 1.1; }
+  .chip { border: 2px solid rgba(255, 255, 255, 0.5); padding: 0.25em 0.65em; border-radius: 999px; white-space: nowrap; }
+  .chip::before { content: "✓"; color: var(--price); font-weight: 900; margin-right: 0.35em; }
+  .price { font-size: {{ px.price }}px; font-weight: 800; line-height: 1; color: var(--price);
+           letter-spacing: -0.01em; white-space: nowrap; margin-top: 4px; }
+  .price small { font-size: 0.4em; font-weight: 800; margin-right: 0.15em; vertical-align: 0.75em;
+                 color: #fff; letter-spacing: 0.04em; }
+  .tagline { font-size: 36px; font-weight: 600; color: rgba(255, 255, 255, 0.85); }
+  .tagline b { color: var(--price); }
+
+  .cta { position: absolute; left: {{ margin_x }}px; right: {{ margin_x }}px; bottom: {{ cta_bottom + cta_gap }}px;
+         height: {{ cta_height - 2 * cta_gap }}px; background: var(--cta); color: var(--cta-ink); border-radius: 999px;
+         display: flex; align-items: center; justify-content: center; gap: 0.5em;
+         font-size: {{ px.cta }}px; font-weight: 800; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.3); }
+
+  .deco { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .deco svg { position: absolute; filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.25)); }
+
+  /* Video layers. "base": scene and photo (they zoom). "chrome": the logo, code and the
+     empty panel on a transparent page (fixed). "text": the panel's words (they slide in). */
+  body.base .header, body.base .ribbon, body.base .panel, body.base .cta, body.base .deco { visibility: hidden; }
+  body.chrome, body.text { background: transparent; }
+  body.chrome .bg, body.text .bg { display: none; }
+  body.chrome .card img, body.text .card img { visibility: hidden; }
+  body.chrome .stack, body.chrome .cta { visibility: hidden; }
+  body.text .header, body.text .ribbon, body.text .deco { visibility: hidden; }
+  body.text .panel { background: transparent; box-shadow: none; }
+  body.clean .brand, body.clean .ribbon { visibility: hidden; }
+
+  /* End card of the video. */
+  .end { position: absolute; left: {{ margin_x }}px; right: {{ margin_x }}px; top: {{ safe_top }}px;
+         bottom: {{ safe_bottom }}px; display: flex; flex-direction: column; align-items: center;
+         justify-content: center; gap: 44px; text-align: center; }
+  .end .logo { font-size: 104px; font-weight: 800; letter-spacing: -0.01em; line-height: 1;
+               background: var(--panel); padding: 0.3em 0.5em; border-radius: 40px; }
+  .end .logo b { color: var(--price); }
+  .end .line { font-size: 46px; font-weight: 600; color: #fff; text-shadow: 0 2px 14px rgba(0, 0, 0, 0.5); }
+  .end .pill { font-size: 58px; font-weight: 800; background: var(--cta); color: var(--cta-ink);
+               padding: 0.4em 1em; border-radius: 999px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35); }
+</style>
+</head>
+{% macro shape(d) -%}
+<svg style="left: {{ d.x - d.size / 2 }}px; top: {{ d.y - d.size / 2 }}px; width: {{ d.size }}px; height: {{ d.size }}px; transform: rotate({{ d.rotate }}deg); opacity: {{ d.opacity }};" viewBox="-50 -50 100 100">
+{%- if d.shape == 'snowflake' -%}
+<g stroke="{{ d.color }}" stroke-width="7" stroke-linecap="round" fill="none">{% for a in (0, 60, 120) %}<g transform="rotate({{ a }})"><line x1="0" y1="-46" x2="0" y2="46"/><polyline points="-13,-36 0,-24 13,-36"/><polyline points="-13,36 0,24 13,36"/></g>{% endfor %}</g>
+{%- elif d.shape == 'star' -%}
+<polygon fill="{{ d.color }}" points="0,-48 11,-15 46,-15 18,6 28,40 0,20 -28,40 -18,6 -46,-15 -11,-15"/>
+{%- elif d.shape == 'sparkle' -%}
+<path fill="{{ d.color }}" d="M0,-50 Q7,-7 50,0 Q7,7 0,50 Q-7,7 -50,0 Q-7,-7 0,-50Z"/>
+{%- elif d.shape == 'heart' -%}
+<path fill="{{ d.color }}" d="M0,40 C-62,0 -36,-48 0,-18 C36,-48 62,0 0,40Z"/>
+{%- elif d.shape == 'egg' -%}
+<ellipse fill="{{ d.color }}" rx="33" ry="43"/><polyline points="-31,0 -20,-10 -10,0 0,-10 10,0 20,-10 31,0" fill="none" stroke="#ffffff" stroke-width="6" stroke-linejoin="round"/>
+{%- elif d.shape == 'confetti' -%}
+<rect fill="{{ d.color }}" x="-11" y="-30" width="22" height="60" rx="5"/>
+{%- elif d.shape == 'crescent' -%}
+<path fill="{{ d.color }}" d="M12,-45 A45,45 0 1 0 12,45 A36,36 0 1 1 12,-45Z"/>
+{%- elif d.shape == 'pencil' -%}
+<g transform="rotate(45)"><rect fill="{{ d.color }}" x="-11" y="-44" width="22" height="62" rx="3"/><polygon fill="#f3d3a6" points="-11,18 11,18 0,44"/><polygon fill="#1b2130" points="-4,36 4,36 0,44"/></g>
+{%- elif d.shape == 'bauble' -%}
+<rect fill="#d9b44a" x="-9" y="-44" width="18" height="12" rx="3"/><circle fill="{{ d.color }}" cy="6" r="36"/><circle fill="#ffffff" fill-opacity="0.55" cx="-12" cy="-6" r="9"/>
+{%- else -%}
+<circle fill="{{ d.color }}" r="22"/>
+{%- endif -%}
+</svg>
+{%- endmacro %}
+<body class="{{ layer }}">
+  <div class="bg{{ ' scene' if backdrop_src }}"></div>
+  {% if deco %}<div class="deco">{% for d in deco %}{{ shape(d) }}{% endfor %}</div>{% endif %}
+  {% if fmt == 'end' %}
+  <div class="end">
+    <div class="logo">babyReShop <b>KE</b></div>
+    <div class="pill" data-el="code">DM {{ code }} to buy</div>
+    <div class="line">More preloved finds on @babyreshopke</div>
+  </div>
+  {% else %}
+  <div class="page">
+    <div class="top">
+      <div class="header">
+        <div class="brand">babyReShop <b>KE</b></div>
+        <div class="code" data-el="code">{{ code }}</div>
+      </div>
+      {% if season and season_badge %}<div class="ribbon" data-el="season">{{ season.emoji }} {{ season.badge }}</div>{% endif %}
+      <div class="card"><img data-el="photo" src="{{ hero_src }}" alt=""></div>
+    </div>
+    <div class="panel">
+      <div class="stack">
+        {% if seller %}<div class="seller-tag" data-el="seller_tag">Seller listing</div>{% endif %}
+        {% if title_text %}<div class="title" data-el="title">{{ title_text }}</div>{% endif %}
+        {% if show.condition and condition_text %}<div class="condition" data-el="condition">{{ condition_text }}</div>{% endif %}
+        {% if show.anchor and anchor_text %}<div class="anchor" data-el="anchor">{{ anchor_text }}</div>{% endif %}
+        {% if details %}
+        <div class="details" data-el="details">{% for chip in details %}<span class="chip">{{ chip }}</span>{% endfor %}</div>
+        {% endif %}
+        {% if price_text %}<div class="price" data-el="price"><small>KES</small> {{ price_text[4:] }}</div>{% endif %}
+        {% if not (title_text or price_text or details or seller) %}
+        <div class="tagline">Preloved baby gear, <b>checked and ready</b> · Nairobi</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  {% if show.cta and cta_text %}
+  <div class="cta" data-el="cta">DM {{ code }} to buy <span>→</span></div>
+  {% endif %}
+  {% endif %}
+</body>
+</html>

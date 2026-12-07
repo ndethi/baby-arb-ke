@@ -44,7 +44,8 @@ def _png(color=(200, 60, 60), size=(40, 50)) -> bytes:
 
 
 def _settings(**overrides):
-    base = dict(gemini_api_key="test-gemini", llm_daily_call_cap=3,
+    base = dict(image_provider="gemini", image_model="gemini-2.5-flash-image",
+                image_price_usd=Decimal("0.039"), gemini_api_key="test-gemini", llm_daily_call_cap=3,
                 llm_daily_cap_usd=Decimal("1"), _env_file=None)
     base.update(overrides)
     return Settings(**base)
@@ -126,11 +127,13 @@ def _maker(results):
     return make, calls
 
 
-def test_prompts_never_ask_for_the_item():
+def test_prompts_describe_an_empty_room_and_name_nothing_to_avoid():
+    # FLUX draws whatever is named, even after "no", so these words never appear.
+    banned = ("baby", "toy", "teddy", "crib", "cot", "nursery", "product", "people", "person",
+              "child", "text", "logo", " no ")
     for look in bd.LOOKS:
         p = bd.prompt_for(look, "4:5").lower()
-        assert "no products" in p and "no baby gear" in p and "no text" in p
-        assert "no people" in p
+        assert "empty" in p and not [w for w in banned if w in p], (look, p)
 
 
 def test_make_writes_numbered_scenes_and_keeps_existing(tmp_path):
@@ -255,3 +258,31 @@ def test_render_with_scenes_keeps_the_photo_untouched_and_checks_clean(browser, 
     with Image.open(result.paths["feed"]) as im:
         r, g, b = im.convert("RGB").getpixel((20, 700))  # the scene shows beside the card
         assert g > r and g > b
+
+
+# --------------------------------------------------------------------------- random scenes
+
+def test_pick_uses_the_listing_seed_and_falls_back_to_the_code(tmp_path):
+    folder = tmp_path / bd.EVERYDAY / "4x5"
+    folder.mkdir(parents=True)
+    for n in (1, 2, 3):
+        (folder / f"{n:02d}.png").write_bytes(_png())
+    assert bd.pick(tmp_path, None, "feed", "P-0007", seed=4).name == "02.png"
+    assert bd.pick(tmp_path, None, "feed", "P-0007", seed=5).name == "03.png"
+    assert bd.pick(tmp_path, None, "feed", "P-0007") == bd.pick(tmp_path, None, "feed", "P-0007")
+    assert len({bd.new_seed() for _ in range(50)}) > 1
+
+
+@pytest.mark.parametrize("text", ["new background", "another background please",
+                                  "different scene", "change the backdrop"])
+def test_new_background_edit_moves_to_the_next_scene(text):
+    from baby_arb.marketing.edits import apply_layout_and_fields
+
+    [op] = parse_rules(text)
+    assert op == EditOp(op="new_scene")
+    out = apply_layout_and_fields([op], {}, Layout(scene_seed=7), "", "")
+    assert out.layout.scene_seed == 8
+    fresh = apply_layout_and_fields([op], {}, Layout(), "", "")
+    assert fresh.layout.scene_seed is not None
+    assert validate_op(op, text, {"layout": {"template": "classic"}})
+    assert validate_op(op, text, {"layout": {"template": "panel"}}) == []

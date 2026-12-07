@@ -255,8 +255,9 @@ def test_classic_writes_no_video_layers(browser, tmp_path):
     assert not end_card_path(result.paths["tiktok_1"].parent).exists()
 
 
-def test_new_listings_default_to_studio_and_stored_layouts_keep_theirs():
+def test_new_listings_default_to_panel_and_stored_layouts_keep_theirs():
     from baby_arb.marketing.render.layout import dump_layout, load_layout
 
-    assert load_layout(None, [1]).template == "studio"
+    assert load_layout(None, [1]).template == "panel"
+    assert load_layout(dump_layout(STUDIO), [1]).template == "studio"
     assert load_layout(dump_layout(CLASSIC), [1]).template == "classic"

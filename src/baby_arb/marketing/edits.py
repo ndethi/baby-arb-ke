@@ -4,7 +4,7 @@ Operations come from a closed list (ENGINE_SPEC Phase 1):
     set_field(field, value)      swap_photo(slot, photo_n)   reorder_photos([...])
     resize(element, up|down)     move(element, position)     toggle(element, on|off)
     set_template(name)           rewrite_caption(platform, instruction)
-    crop(photo_n, focus)         set_season(name | "off")
+    crop(photo_n, focus)         set_season(name | "off")      new_scene()
 
 Parsing is deterministic first: each clause of the admin's text is matched
 by rules. Only when a clause is not understood does the whole text go to the
@@ -26,6 +26,7 @@ from pydantic import BaseModel, ValidationError
 from baby_arb.marketing.intake import parse_price
 from baby_arb.marketing.llm import LLMResult, complete
 from baby_arb.marketing.render import seasons
+from baby_arb.marketing.render.backdrops import new_seed
 from baby_arb.marketing.render.layout import (
     ELEMENTS,
     FOCI,
@@ -33,6 +34,7 @@ from baby_arb.marketing.render.layout import (
     MIN_STEP,
     MOVABLE,
     POSITIONS,
+    SCENE_TEMPLATES,
     TEMPLATES,
     TOGGLEABLE,
     Layout,
@@ -40,7 +42,7 @@ from baby_arb.marketing.render.layout import (
 
 OpName = Literal[
     "set_field", "swap_photo", "reorder_photos", "resize", "move", "toggle",
-    "set_template", "rewrite_caption", "crop", "set_season",
+    "set_template", "rewrite_caption", "crop", "set_season", "new_scene",
 ]
 FIELDS = ("price", "grade", "age_range", "condition_note", "title", "ref_new_price",
           "buy_price")
@@ -150,8 +152,14 @@ def _rule_clause(clause: str, raw_lower: str) -> list[EditOp] | None:
             or len(c.split()) <= 2):
         return [EditOp(op="set_season", value=name)]
 
+    # Another AI background scene ("new background", "different scene").
+    if re.search(r"\b(?:new|another|different|other|next|change|swap|shuffle)\b.*"
+                 r"\b(?:background|backdrop|scene)s?\b", c) \
+            or re.search(r"\b(?:background|backdrop|scene)\b.*\b(?:again|change|swap)\b", c):
+        return [EditOp(op="new_scene")]
+
     # Template.
-    m = re.search(r"\b(classic|bold|studio)\b(?: template| look| style)?", c)
+    m = re.search(r"\b(classic|bold|studio|panel)\b(?: template| look| style)?", c)
     if m and re.search(r"\btemplate|style|look|use\b|switch", c):
         return [EditOp(op="set_template", value=m.group(1))]
 
@@ -249,10 +257,11 @@ into operations. Allowed operations only (JSON list):
 {"op":"resize","target":<price|code|condition|cta|anchor|seller_tag|details>,"value":"up"|"down"}
 {"op":"move","target":<price|code|condition>,"value":<top-left|top-right|bottom-left|bottom-right>}
 {"op":"toggle","target":<condition|cta|anchor|details|backdrop>,"value":"on"|"off"}  (backdrop: the AI background scene)
-{"op":"set_template","value":"classic"|"bold"|"studio"}
+{"op":"set_template","value":"classic"|"bold"|"studio"|"panel"}
 {"op":"rewrite_caption","target":"ig"|"tiktok"|"all","value":"<instruction>"}
 {"op":"crop","target":"<photo number>","value":<center|top|bottom|left|right>}
 {"op":"set_season","value":<SEASONS|"off">}
+{"op":"new_scene"}  (a different AI background scene)
 Return JSON only: {"ops": [...]} or, if the request cannot be expressed with these,
 {"question": "<one short clarifying question>"}. Never invent prices.
 A season never changes the price: "christmas offer" is set_season, not a discount."""
@@ -350,6 +359,9 @@ def validate_op(op: EditOp, raw_text: str, state: dict[str, Any]) -> list[str]:
     elif op.op == "move":
         if op.target not in MOVABLE or op.value not in POSITIONS:
             return [f"can't move {op.target} to {op.value}"]
+        if (state.get("layout") or {}).get("template") == "panel":
+            return ["the panel template keeps everything in the bottom panel; "
+                    "say 'use the studio template' to move things around"]
     elif op.op == "toggle":
         if op.target not in TOGGLEABLE:
             return [f"{op.target} can't be switched off (code, price and seller tag stay)"]
@@ -361,12 +373,17 @@ def validate_op(op: EditOp, raw_text: str, state: dict[str, Any]) -> list[str]:
     elif op.op == "rewrite_caption":
         if op.target not in CAPTION_TARGETS or not isinstance(op.value, str) or not op.value:
             return ["caption change needs a platform and an instruction"]
+    elif op.op == "new_scene":
+        if (state.get("layout") or {}).get("template", "panel") not in SCENE_TEMPLATES:
+            return ["background scenes need the panel or studio template: "
+                    "say 'use the panel template' first"]
     elif op.op == "set_season":
         if op.value != "off" and op.value not in seasons.THEMES:
             return [f"unknown season {op.value}; have {', '.join(seasons.SEASONS)}"]
-        template = (state.get("layout") or {}).get("template", "studio")
-        if op.value != "off" and template != "studio":
-            return ["seasonal looks need the studio template: say 'use the studio template' first"]
+        template = (state.get("layout") or {}).get("template", "panel")
+        if op.value != "off" and template not in SCENE_TEMPLATES:
+            return ["seasonal looks need the panel or studio template: "
+                    "say 'use the panel template' first"]
     elif op.op == "crop":
         if not (op.target or "").isdigit() or (photos and int(op.target or 0) not in photos):
             return [f"there is no photo {op.target}"]
@@ -408,6 +425,8 @@ def describe(op: EditOp) -> str:
         return f"rewrite {where}: {v}"
     if op.op == "crop":
         return f"crop photo {t} to the {v}"
+    if op.op == "new_scene":
+        return "pick another background scene"
     if op.op == "set_season":
         return "remove the seasonal look" if v == "off" else (
             f"use the {seasons.THEMES[str(v)].label} look")
@@ -495,6 +514,11 @@ def apply_layout_and_fields(
             before_s = lay.season
             lay.season = None if op.value == "off" else str(op.value)
             out.changes.append(Change(op, before_s, lay.season))
+        elif op.op == "new_scene":
+            before_seed = lay.scene_seed
+            # The next scene in the library: always a different one when there are two+.
+            lay.scene_seed = before_seed + 1 if before_seed is not None else new_seed()
+            out.changes.append(Change(op, _s(before_seed), _s(lay.scene_seed)))
         elif op.op == "crop":
             n = int(op.target or 0)
             before_f = lay.crops.get(n, "center")

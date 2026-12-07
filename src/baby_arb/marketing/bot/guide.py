@@ -49,7 +49,7 @@ PAGES: dict[str, Page] = {
  • price bigger · move price to top right · hide the details
  • use photo 3 as main · crop photo 2 to the top
  • drop 'washed' from the caption
- • use the classic template / use the studio template
+ • use the panel template (default) / studio / classic
  • christmas look / no season (or add #xmas to the drop line when you send the photos)
  • no ai background / bring back the background (when AI scenes are on)
 You get a new round to check. Repeat until it looks right, then ✅ Approve.

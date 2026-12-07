@@ -21,15 +21,17 @@ Position = Literal["top-left", "top-right", "bottom-left", "bottom-right"]
 POSITIONS: tuple[Position, ...] = ("top-left", "top-right", "bottom-left", "bottom-right")
 Focus = Literal["center", "top", "bottom", "left", "right"]
 FOCI: tuple[Focus, ...] = ("center", "top", "bottom", "left", "right")
-Template = Literal["classic", "bold", "studio"]
-TEMPLATES: tuple[Template, ...] = ("classic", "bold", "studio")
+Template = Literal["classic", "bold", "studio", "panel"]
+TEMPLATES: tuple[Template, ...] = ("classic", "bold", "studio", "panel")
+# Templates that take seasonal looks and AI backdrops.
+SCENE_TEMPLATES: frozenset[str] = frozenset({"studio", "panel"})
 
 # "backdrop": the AI scene behind the photo card (only when BACKDROPS_ENABLED).
 TOGGLEABLE: frozenset[str] = frozenset({"condition", "cta", "anchor", "details", "backdrop"})
 MOVABLE: frozenset[str] = frozenset({"price", "code", "condition"})
 MIN_STEP, MAX_STEP = -2, 3
 
-TEMPLATE_VERSION = 5  # 2: details strip; 3: studio; 4: seasonal looks; 5: AI backdrops
+TEMPLATE_VERSION = 6  # 2: details; 3: studio; 4: seasons; 5: AI backdrops; 6: panel
 
 DEFAULT_POSITIONS: dict[str, Position] = {
     "price": "bottom-left", "code": "top-right", "condition": "top-left",
@@ -48,14 +50,17 @@ class Rect(BaseModel):
 class Layout(BaseModel):
     """Everything about a render that is not a listing field."""
 
-    template: Template = "studio"  # new listings; stored layouts keep their own
+    template: Template = "panel"  # new listings; stored layouts keep their own
     photo_order: list[int] = Field(default_factory=list)  # photo numbers, hero first
     sizes: dict[str, int] = Field(default_factory=dict)
     positions: dict[str, Position] = Field(default_factory=lambda: dict(DEFAULT_POSITIONS))
     toggles: dict[str, bool] = Field(default_factory=dict)
     crops: dict[int, Focus] = Field(default_factory=dict)
     flaw_zones: list[Rect] = Field(default_factory=list)
-    season: str | None = None  # a name in render/seasons.THEMES; studio template only
+    season: str | None = None  # a name in render/seasons.THEMES; SCENE_TEMPLATES only
+    # Which AI backdrop scene to use: random per listing (set at intake), kept through
+    # edit rounds, changed by "new background". None: derived from the listing code.
+    scene_seed: int | None = None
 
     @property
     def hero(self) -> int | None:
