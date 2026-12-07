@@ -36,3 +36,16 @@
 
 **Outcome:** see commits. Not done: golden images for panel, generating the real
 library (after merge), guide copy beyond one line.
+
+## 2026-12-07 · Claude Code (claude-opus-5-5), follow-up
+**Prompt** (verbatim):
+> merge once green, then generate the scenes
+
+**Decisions:**
+- The first real library (8 scenes) had toys, a cot and a poster with faces in 4 of
+  them. Adding "no toys, no stuffed animals" made it worse (teddies in 3 of 3): FLUX
+  schnell has no negative prompt and draws what is named. Prompts are now positive-only
+  ("empty, minimalist room", no mention of babies, toys or products); a test bans those
+  words. A 6-image trial with the new wording came back clean.
+
+**Outcome:** fix commit on this branch; library regenerated after merge.

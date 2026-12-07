@@ -127,11 +127,13 @@ def _maker(results):
     return make, calls
 
 
-def test_prompts_never_ask_for_the_item():
+def test_prompts_describe_an_empty_room_and_name_nothing_to_avoid():
+    # FLUX draws whatever is named, even after "no", so these words never appear.
+    banned = ("baby", "toy", "teddy", "crib", "cot", "nursery", "product", "people", "person",
+              "child", "text", "logo", " no ")
     for look in bd.LOOKS:
         p = bd.prompt_for(look, "4:5").lower()
-        assert "no products" in p and "no baby gear" in p and "no text" in p
-        assert "no people" in p
+        assert "empty" in p and not [w for w in banned if w in p], (look, p)
 
 
 def test_make_writes_numbered_scenes_and_keeps_existing(tmp_path):

@@ -3,9 +3,10 @@
 Made with an image model (Cloudflare Workers AI FLUX.1 schnell by default, or
 Gemini), kept inside the engine's rules:
 
-- **Never the item.** Prompts ask for an empty surface or room with no products,
-  baby gear, people, text or logos. The real photo is placed on top as a framed
-  card by the template and is never sent to, or changed by, the model.
+- **Never the item.** Prompts describe an empty room only (positive wording: FLUX
+  draws whatever a prompt names, even after "no"). The real photo is placed on top
+  as a framed card by the template and is never sent to, or changed by, the model.
+  Scenes that still show toys, baby furniture or people are deleted by the admin.
 - **A library, not a call per listing.** Scenes are made ahead of time with
   `baby-arb mkt backdrops make` into `BACKDROPS_DIR/<look>/<aspect>/NN.png`
   (gitignored) and reused. Rendering stays deterministic and free: a listing
@@ -35,38 +36,36 @@ ASPECTS: dict[str, str] = {"feed": "4:5", "story": "9:16", "tiktok": "9:16", "en
 MAX_PER_CALL = 6
 SUFFIXES = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
 
+# FLUX has no negative prompt: naming a thing, even as "no toys", draws it. So the
+# prompts only describe an empty room and never mention babies, toys or products.
 BASE_PROMPT = (
-    "A softly lit, photorealistic {aspect} background photo for a second-hand baby shop's "
-    "product poster in Nairobi, Kenya. {scene} The centre of the frame is a calm, uncluttered, "
-    "slightly out-of-focus area where a product photo will be placed later, so keep detail "
-    "toward the edges and the top. Shallow depth of field, warm natural light, clean and "
-    "modern. Strictly no products, no baby gear, no toys, no furniture in the centre, no "
-    "people or hands, no animals, no text, letters, numbers, logos, watermarks or price tags."
+    "Architectural interior photograph of an empty, minimalist room: {scene} Large areas of "
+    "plain wall and floor, calm and softly out of focus in the middle. {light}, shallow depth "
+    "of field, clean Scandinavian style, uncluttered. {aspect} composition."
 )
+WARM = "Warm natural light"
 
 SCENES: dict[str, str] = {
-    EVERYDAY: "A bright, airy nursery corner: pale wall, light wood floor, a soft knit throw "
-              "and a potted plant at the edges.",
-    "xmas": "A cosy living room at Christmas: warm fairy lights and a decorated tree softly "
-            "blurred at the edges, red and gold baubles, a little greenery.",
-    "new_year": "A festive New Year setting: soft gold bokeh lights, a few streamers and "
-                "confetti at the edges, deep navy and gold tones.",
-    "easter": "A spring morning scene: pastel wall, fresh flowers and a few pastel-painted "
-              "eggs at the edges.",
-    "mothers_day": "A gentle Mother's Day scene: soft pink tones, fresh flowers in a vase "
-                   "at one edge, morning light through a window.",
-    "fathers_day": "A relaxed Father's Day scene: soft blue tones, a wooden shelf and a "
-                   "plant at the edges, calm morning light.",
-    "back_to_school": "A tidy, cheerful study corner: a wall with a few colourful pencils "
-                      "and notebooks at the far edges, bright daylight.",
-    "black_friday": "A sleek, dark studio backdrop with soft gold rim lighting and subtle "
-                    "bokeh at the edges.",
-    "eid": "An elegant Eid evening: warm lantern light and a crescent-moon glow at the "
-           "edges, deep green and gold tones.",
-    "kenya": "A sunny Kenyan holiday mood: warm daylight, a hint of green, red and black "
-             "fabric at the edges.",
-    "offer": "A bright, cheerful studio backdrop: warm yellow and coral tones, soft "
-             "shadows, a few paper streamers at the edges.",
+    EVERYDAY: "a sunlit corner with a pale plaster wall, a light oak floor, a tall potted plant "
+              "and a linen curtain at the edges.",
+    "xmas": "a living room at Christmas, warm fairy lights along the window, a decorated tree "
+            "with red and gold baubles softly blurred at one edge, a pine garland.",
+    "new_year": "a festive evening room, strings of soft gold lights and a few streamers at the "
+                "edges, deep navy and gold tones.",
+    "easter": "a spring morning room with a pastel wall, a vase of fresh tulips at one edge and "
+              "soft green leaves.",
+    "mothers_day": "a gentle room in soft pink tones, a vase of peonies at one edge, morning "
+                   "light through a sheer curtain.",
+    "fathers_day": "a calm room in soft blue tones, a wooden shelf with a plant at one edge, "
+                   "morning light.",
+    "back_to_school": "a bright study corner with a light wooden desk edge, a pinboard and a "
+                      "plant at the far edges, crisp daylight.",
+    "black_friday": "a dark studio room with a charcoal wall, soft gold rim lighting and "
+                    "subtle bokeh at the edges.",
+    "eid": "an elegant evening room, warm lantern light at the edges, deep green and gold tones.",
+    "kenya": "a sunny room with warm daylight, a woven rug edge and green leaves at the edges.",
+    "offer": "a cheerful room with a warm yellow wall, coral tones and paper streamers at the "
+             "edges.",
 }
 
 ImageMaker = Callable[[str, str], ImageResult]  # (prompt, aspect ratio) -> result
@@ -89,7 +88,8 @@ def look_for(season: str | None) -> str:
 
 def prompt_for(look: str, aspect: str) -> str:
     """The generation prompt for one look and aspect ratio."""
-    return BASE_PROMPT.format(aspect="portrait " + aspect, scene=SCENES[look])
+    light = "Soft evening light" if look in {"new_year", "black_friday", "eid"} else WARM
+    return BASE_PROMPT.format(aspect="Portrait " + aspect, scene=SCENES[look], light=light)
 
 
 def library(root: Path, look: str, aspect: str) -> list[Path]:
