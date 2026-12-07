@@ -39,6 +39,7 @@ from baby_arb.marketing.render.checks import MEASURE_JS, MIN_TEXT_PX, Expectatio
 from baby_arb.marketing.render.layout import (
     MAX_STEP,
     MIN_STEP,
+    SCENE_TEMPLATES,
     TEMPLATE_VERSION,
     Focus,
     Layout,
@@ -53,7 +54,7 @@ BASE_PX: dict[str, int] = {
 }
 MAX_CHIPS = 3
 # Template name -> file in assets/templates. classic and bold share one file.
-TEMPLATE_FILES: dict[str, str] = {"studio": "studio.html.j2"}
+TEMPLATE_FILES: dict[str, str] = {"studio": "studio.html.j2", "panel": "panel.html.j2"}
 MAX_CHIP_CHARS = 26
 STEP = 0.15
 
@@ -170,7 +171,7 @@ def build_context(
     `details_frame` marks the TikTok frame that carries the details strip;
     `backdrop` is an AI scene to put behind the photo card (studio template).
     """
-    if layout.template != "studio":
+    if layout.template not in SCENE_TEMPLATES:
         backdrop = None
     px = {el: px_for(el, layout.step(el)) for el in BASE_PX}
     show_price = view.price is not None and not view.content and (fmt.name != "tiktok" or first)
@@ -244,9 +245,11 @@ def _season_context(layout: Layout, fmt: Format, scene: bool = False) -> dict[st
     On an AI scene the scene carries the season, so the drawn shapes are left out.
     """
     theme = seasons.THEMES.get(layout.season or "")
-    if theme is None or layout.template != "studio":
-        return {"season": None, "season_badge": False, "ribbon_ink": None, "deco": []}
+    if theme is None or layout.template not in SCENE_TEMPLATES:
+        return {"season": None, "season_badge": False, "ribbon_ink": None, "deco": [],
+                "colors": seasons.panel_colors(None)}
     return {
+        "colors": seasons.panel_colors(theme),
         "season": theme,
         "season_badge": True,
         "ribbon_ink": seasons.ink_on(theme.accent),
@@ -366,7 +369,7 @@ def render_listing(
     result = RenderResult()
     work = out_dir / "_html"
     work.mkdir(parents=True, exist_ok=True)
-    use_scene = (backdrop_dir is not None and layout.template == "studio"
+    use_scene = (backdrop_dir is not None and layout.template in SCENE_TEMPLATES
                  and layout.shown("backdrop"))
 
     def scene(fmt_name: str) -> Path | None:
@@ -400,7 +403,7 @@ def render_listing(
             html = template.render(**ctx)
             result.issues[name] = _render_one(page, html, work / f"{name}.html", out, exp)
             result.paths[name] = out
-            if fmt.name == "tiktok" and layout.template == "studio":
+            if fmt.name == "tiktok" and layout.template in SCENE_TEMPLATES:
                 # Layers for the video: the photo zooms, the text slides in on top.
                 size = (fmt.width, fmt.height)
                 for layer, path in zip(LAYERS, layer_paths(out), strict=True):
@@ -408,7 +411,7 @@ def render_listing(
                            work / f"{name}_{layer}.html", path, size, layer != "base")
                 _shoot(page, template.render(**{**ctx, "layer": "chrome clean"}),
                        work / f"{name}_chrome_clean.html", clean_chrome_path(out), size, True)
-        if layout.template == "studio":
+        if layout.template in SCENE_TEMPLATES:
             ctx = build_context(view, layout, TIKTOK, photos[order[0]],
                                 layout.crops.get(order[0], "center"), True,
                                 backdrop=scene("end"))

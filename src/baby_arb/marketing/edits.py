@@ -33,6 +33,7 @@ from baby_arb.marketing.render.layout import (
     MIN_STEP,
     MOVABLE,
     POSITIONS,
+    SCENE_TEMPLATES,
     TEMPLATES,
     TOGGLEABLE,
     Layout,
@@ -151,7 +152,7 @@ def _rule_clause(clause: str, raw_lower: str) -> list[EditOp] | None:
         return [EditOp(op="set_season", value=name)]
 
     # Template.
-    m = re.search(r"\b(classic|bold|studio)\b(?: template| look| style)?", c)
+    m = re.search(r"\b(classic|bold|studio|panel)\b(?: template| look| style)?", c)
     if m and re.search(r"\btemplate|style|look|use\b|switch", c):
         return [EditOp(op="set_template", value=m.group(1))]
 
@@ -249,7 +250,7 @@ into operations. Allowed operations only (JSON list):
 {"op":"resize","target":<price|code|condition|cta|anchor|seller_tag|details>,"value":"up"|"down"}
 {"op":"move","target":<price|code|condition>,"value":<top-left|top-right|bottom-left|bottom-right>}
 {"op":"toggle","target":<condition|cta|anchor|details|backdrop>,"value":"on"|"off"}  (backdrop: the AI background scene)
-{"op":"set_template","value":"classic"|"bold"|"studio"}
+{"op":"set_template","value":"classic"|"bold"|"studio"|"panel"}
 {"op":"rewrite_caption","target":"ig"|"tiktok"|"all","value":"<instruction>"}
 {"op":"crop","target":"<photo number>","value":<center|top|bottom|left|right>}
 {"op":"set_season","value":<SEASONS|"off">}
@@ -350,6 +351,9 @@ def validate_op(op: EditOp, raw_text: str, state: dict[str, Any]) -> list[str]:
     elif op.op == "move":
         if op.target not in MOVABLE or op.value not in POSITIONS:
             return [f"can't move {op.target} to {op.value}"]
+        if (state.get("layout") or {}).get("template") == "panel":
+            return ["the panel template keeps everything in the bottom panel; "
+                    "say 'use the studio template' to move things around"]
     elif op.op == "toggle":
         if op.target not in TOGGLEABLE:
             return [f"{op.target} can't be switched off (code, price and seller tag stay)"]
@@ -364,9 +368,10 @@ def validate_op(op: EditOp, raw_text: str, state: dict[str, Any]) -> list[str]:
     elif op.op == "set_season":
         if op.value != "off" and op.value not in seasons.THEMES:
             return [f"unknown season {op.value}; have {', '.join(seasons.SEASONS)}"]
-        template = (state.get("layout") or {}).get("template", "studio")
-        if op.value != "off" and template != "studio":
-            return ["seasonal looks need the studio template: say 'use the studio template' first"]
+        template = (state.get("layout") or {}).get("template", "panel")
+        if op.value != "off" and template not in SCENE_TEMPLATES:
+            return ["seasonal looks need the panel or studio template: "
+                    "say 'use the panel template' first"]
     elif op.op == "crop":
         if not (op.target or "").isdigit() or (photos and int(op.target or 0) not in photos):
             return [f"there is no photo {op.target}"]

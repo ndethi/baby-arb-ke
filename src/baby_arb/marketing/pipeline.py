@@ -64,7 +64,13 @@ from baby_arb.marketing.llm import complete
 from baby_arb.marketing.lookup import LookupResult
 from baby_arb.marketing.recall import RecallCheck
 from baby_arb.marketing.render import seasons
-from baby_arb.marketing.render.layout import TEMPLATE_VERSION, Layout, dump_layout, load_layout
+from baby_arb.marketing.render.layout import (
+    SCENE_TEMPLATES,
+    TEMPLATE_VERSION,
+    Layout,
+    dump_layout,
+    load_layout,
+)
 from baby_arb.marketing.render.static import ListingView, RenderResult, render_listing
 from baby_arb.marketing.states import move_listing, move_schedule
 from baby_arb.marketing.tiktok import TIKTOK_VIDEO
@@ -753,7 +759,7 @@ def _season_lines(ctx: Context, listing: Listing) -> list[str]:
         theme = seasons.THEMES[layout.season]
         return [f"{theme.emoji} {theme.label} look is on. Reply 'no season' to this message "
                 "to remove it."]
-    if layout.template != "studio":
+    if layout.template not in SCENE_TEMPLATES:
         return []
     today = ctx.now.astimezone(NAIROBI).date()
     return [f"{seasons.THEMES[n].emoji} In season: reply '{seasons.THEMES[n].label.lower()} look' "
