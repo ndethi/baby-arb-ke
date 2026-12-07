@@ -58,6 +58,9 @@ class Layout(BaseModel):
     crops: dict[int, Focus] = Field(default_factory=dict)
     flaw_zones: list[Rect] = Field(default_factory=list)
     season: str | None = None  # a name in render/seasons.THEMES; SCENE_TEMPLATES only
+    # Which AI backdrop scene to use: random per listing (set at intake), kept through
+    # edit rounds, changed by "new background". None: derived from the listing code.
+    scene_seed: int | None = None
 
     @property
     def hero(self) -> int | None:

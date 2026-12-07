@@ -9,8 +9,8 @@ Gemini), kept inside the engine's rules:
   Scenes that still show toys, baby furniture or people are deleted by the admin.
 - **A library, not a call per listing.** Scenes are made ahead of time with
   `baby-arb mkt backdrops make` into `BACKDROPS_DIR/<look>/<aspect>/NN.png`
-  (gitignored) and reused. Rendering stays deterministic and free: a listing
-  picks a scene from its code, so a re-render looks the same.
+  (gitignored) and reused. Each listing gets a random scene at intake and keeps it
+  through its edit rounds; "new background" picks another. Rendering stays free.
 - **Admin first.** Nothing is posted without the usual preview and approval; a
   scene the admin dislikes is deleted from the folder (`mkt backdrops list`).
 - Every generation goes through `marketing/llm.generate_image`, under the daily cap.
@@ -20,6 +20,7 @@ Gemini), kept inside the engine's rules:
 
 from __future__ import annotations
 
+import secrets
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -100,12 +101,23 @@ def library(root: Path, look: str, aspect: str) -> list[Path]:
     return sorted(p for p in folder.iterdir() if p.suffix.lower() in set(SUFFIXES.values()))
 
 
-def pick(root: Path, season: str | None, fmt: str, code: str) -> Path | None:
-    """The scene for one asset: stable per listing code, None if the library is empty."""
+def new_seed() -> int:
+    """A random scene seed for a listing (not for security; secrets avoids bandit B311)."""
+    return secrets.randbelow(2**31)
+
+
+def pick(root: Path, season: str | None, fmt: str, code: str,
+         seed: int | None = None) -> Path | None:
+    """The scene for one asset, None if the library is empty.
+
+    `seed` is the listing's random scene seed (Layout.scene_seed); listings from
+    before it existed fall back to their code, so their look doesn't change.
+    """
     scenes = library(root, look_for(season), ASPECTS[fmt])
     if not scenes:
         return None
-    return scenes[zlib.crc32(code.encode()) % len(scenes)]
+    index = seed if seed is not None else zlib.crc32(code.encode())
+    return scenes[index % len(scenes)]
 
 
 def _looks_like_image(data: bytes) -> bool:

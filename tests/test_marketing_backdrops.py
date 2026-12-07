@@ -258,3 +258,31 @@ def test_render_with_scenes_keeps_the_photo_untouched_and_checks_clean(browser, 
     with Image.open(result.paths["feed"]) as im:
         r, g, b = im.convert("RGB").getpixel((20, 700))  # the scene shows beside the card
         assert g > r and g > b
+
+
+# --------------------------------------------------------------------------- random scenes
+
+def test_pick_uses_the_listing_seed_and_falls_back_to_the_code(tmp_path):
+    folder = tmp_path / bd.EVERYDAY / "4x5"
+    folder.mkdir(parents=True)
+    for n in (1, 2, 3):
+        (folder / f"{n:02d}.png").write_bytes(_png())
+    assert bd.pick(tmp_path, None, "feed", "P-0007", seed=4).name == "02.png"
+    assert bd.pick(tmp_path, None, "feed", "P-0007", seed=5).name == "03.png"
+    assert bd.pick(tmp_path, None, "feed", "P-0007") == bd.pick(tmp_path, None, "feed", "P-0007")
+    assert len({bd.new_seed() for _ in range(50)}) > 1
+
+
+@pytest.mark.parametrize("text", ["new background", "another background please",
+                                  "different scene", "change the backdrop"])
+def test_new_background_edit_moves_to_the_next_scene(text):
+    from baby_arb.marketing.edits import apply_layout_and_fields
+
+    [op] = parse_rules(text)
+    assert op == EditOp(op="new_scene")
+    out = apply_layout_and_fields([op], {}, Layout(scene_seed=7), "", "")
+    assert out.layout.scene_seed == 8
+    fresh = apply_layout_and_fields([op], {}, Layout(), "", "")
+    assert fresh.layout.scene_seed is not None
+    assert validate_op(op, text, {"layout": {"template": "classic"}})
+    assert validate_op(op, text, {"layout": {"template": "panel"}}) == []

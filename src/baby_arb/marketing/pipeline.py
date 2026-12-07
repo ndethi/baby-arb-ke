@@ -63,7 +63,7 @@ from baby_arb.marketing.intake import (
 from baby_arb.marketing.llm import complete
 from baby_arb.marketing.lookup import LookupResult
 from baby_arb.marketing.recall import RecallCheck
-from baby_arb.marketing.render import seasons
+from baby_arb.marketing.render import backdrops, seasons
 from baby_arb.marketing.render.layout import (
     SCENE_TEMPLATES,
     TEMPLATE_VERSION,
@@ -403,7 +403,7 @@ def intake(
 
             listing.seller_id = create_seller(ctx.session, parsed.seller_name).id
     listing.layout = dump_layout(Layout(photo_order=list(range(1, len(photos) + 1)),
-                                        season=season))
+                                        season=season, scene_seed=backdrops.new_seed()))
     listing.is_test = is_test
     if content_kind is None and parsed.price_list:
         _set_details(listing, price_list=[list(p) for p in parsed.price_list])

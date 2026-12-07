@@ -316,3 +316,13 @@ def test_special_label_kept_across_rounds(db_engine, tmp_path):
         second = pl.edit(ctx, first.code, "price bigger")
     assert first.slot_line.endswith("· Gift edition")
     assert second.slot_line == first.slot_line
+
+
+def test_new_listings_get_a_random_scene_seed(ctx):
+    from baby_arb.marketing.render.layout import load_layout
+
+    pl.intake(ctx, [PHOTO], "2000 B 0-36m")
+    pl.intake(ctx, [PHOTO], "1500 A 0-12m")
+    seeds = [load_layout(ctx.session.get(Listing, c).layout, []).scene_seed
+             for c in ("P-0001", "P-0002")]
+    assert all(isinstance(s, int) for s in seeds)

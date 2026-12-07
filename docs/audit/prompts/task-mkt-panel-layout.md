@@ -49,3 +49,14 @@ library (after merge), guide copy beyond one line.
   words. A 6-image trial with the new wording came back clean.
 
 **Outcome:** fix commit on this branch; library regenerated after merge.
+
+## 2026-12-07 · Claude Code (claude-opus-5-5), random scenes
+**Prompt** (verbatim):
+> i would rather these are generally random so images dont become too predictable and then we merge accordingly and move to the nenxt phase of the project
+
+**Decisions:**
+- Each new listing gets a random `scene_seed` at intake (secrets.randbelow; not
+  security, avoids bandit B311), kept in its layout so edit rounds don't change the
+  scene under the admin. Listings without a seed keep the code-based pick.
+- "new background" / "different scene" moves to the next scene in the library.
+- Library grown to 6 scenes per look and format so repeats are rarer.

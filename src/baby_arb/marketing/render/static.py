@@ -375,7 +375,8 @@ def render_listing(
     def scene(fmt_name: str) -> Path | None:
         if not use_scene or backdrop_dir is None:
             return None
-        return backdrops.pick(backdrop_dir, layout.season, fmt_name, view.code)
+        return backdrops.pick(backdrop_dir, layout.season, fmt_name, view.code,
+                              layout.scene_seed)
 
     page = browser.new_page(device_scale_factor=1)
     try:
