@@ -1,8 +1,9 @@
 """Poll the Instagram and Facebook Page inboxes and keep one ops card per thread.
 
-Read-only (step 5a): Graph GETs only, and the only messages sent go to the ops
-group through the allow-listed sender. Buyer text is stored for the card and
-cleared after TEXT_DAYS; it is never logged (logs carry counts and error types).
+Graph GETs only: polling never messages a buyer. New buyer messages are sorted into
+a tier and get a suggested reply on the card (step 5b, `tiers` and `drafts`); sending
+is a separate admin tap (`send.py`). Buyer text is stored for the card and cleared
+after TEXT_DAYS; it is never logged (logs carry counts and error types).
 
 The first poll records a start time and ignores anything older, so switching
 the bridge on does not flood the group with old threads.
@@ -21,6 +22,8 @@ from zoneinfo import ZoneInfo
 import structlog
 from sqlmodel import Session, col, select
 
+from baby_arb.marketing.inbox import drafts, tiers
+from baby_arb.marketing.inbox.send import window_open
 from baby_arb.marketing.publish import MetaClient, MetaError
 from baby_arb.posting.store import get_flag, set_flag
 from baby_arb.posting.tables import Conversation, InboxMessage, Listing, as_utc
@@ -125,8 +128,33 @@ def _listing_line(session: Session, code: str | None) -> str:
     return " · ".join(bits)
 
 
-def build_card(session: Session, conv: Conversation, now: datetime) -> Card:
-    """The ops card for one thread: who, which listing, the last messages, buttons."""
+TIER_HEAD = {"T0": "💡 Ready answer (from the listing):",
+             "T1": "✍️ Draft, check it before sending:"}
+
+
+def _reply_lines(conv: Conversation, now: datetime, replies: bool) -> list[str]:
+    """The suggestion and how to answer, under the messages."""
+    lines: list[str] = []
+    if conv.status != "DONE" and conv.suggestion and conv.tier in TIER_HEAD:
+        lines += ["", TIER_HEAD[conv.tier], conv.suggestion]
+    elif conv.status != "DONE" and conv.tier == "T2":
+        lines += ["", "🙋 This one needs you (haggling, a problem, or no ready answer)."]
+    elif conv.status != "DONE" and conv.tier == "T1":
+        lines += ["", "✍️ No draft this time (model unavailable)."]
+    if not replies:
+        lines.append("Reply in the Instagram or Facebook app (sending from here is off).")
+    elif not window_open(conv, now):
+        lines.append("The 24-hour reply window has closed: answer in the app.")
+    else:
+        lines.append("Reply to this card to send your own text"
+                     + (", or tap 📤 Send." if conv.suggestion else "."))
+    return lines
+
+
+def build_card(session: Session, conv: Conversation, now: datetime,
+               replies: bool = False) -> Card:
+    """The ops card for one thread: who, which listing, the last messages, the
+    suggested reply and buttons. `replies`: sending is switched on."""
     rows = session.exec(
         select(InboxMessage).where(InboxMessage.conversation_id == conv.id)
         .order_by(col(InboxMessage.at).desc()).limit(CARD_MESSAGES + 1)
@@ -150,13 +178,18 @@ def build_card(session: Session, conv: Conversation, now: datetime) -> Card:
         lines.append(f"{who} {when}  {body}")
     if conv.last_inbound_at is not None:
         lines += ["", f"Last from buyer {_ago(as_utc(conv.last_inbound_at), now)}."]
-    lines.append("Reply in the Instagram or Facebook app for now.")
-    button = (("↩️ Reopen", f"a:iopen:{conv.id}") if conv.status == "DONE"
-              else ("✅ Done", f"a:idone:{conv.id}"))
-    return Card("\n".join(lines), [[button]])
+    lines += _reply_lines(conv, now, replies)
+    row: list[tuple[str, str]] = []
+    if (replies and conv.status != "DONE" and conv.suggestion and conv.tier in TIER_HEAD
+            and window_open(conv, now)):
+        row.append(("📤 Send", f"a:isend:{conv.id}-{conv.suggestion_seq}"))
+    row.append(("↩️ Reopen", f"a:iopen:{conv.id}") if conv.status == "DONE"
+               else ("✅ Done", f"a:idone:{conv.id}"))
+    return Card("\n".join(lines), [row])
 
 
-def set_status(session: Session, conv_id: int, status: str, now: datetime) -> Card | None:
+def set_status(session: Session, conv_id: int, status: str, now: datetime,
+               replies: bool = False) -> Card | None:
     """Mark a thread OPEN or DONE (the card buttons); returns the new card, or None."""
     conv = session.get(Conversation, conv_id)
     if conv is None:
@@ -164,7 +197,7 @@ def set_status(session: Session, conv_id: int, status: str, now: datetime) -> Ca
     conv.status = status
     session.add(conv)
     session.commit()
-    return build_card(session, conv, now)
+    return build_card(session, conv, now, replies)
 
 
 def forget(session: Session, conv_id: int) -> str:
@@ -233,6 +266,8 @@ def _store_messages(session: Session, conv: Conversation, raw: Sequence[dict[str
         inbound = str(sender.get("id")) not in own
         if inbound and conv.handle is None:
             conv.handle = _handle(sender)
+        if inbound and sender.get("id") and conv.buyer_id is None:
+            conv.buyer_id = str(sender["id"])  # the Send API recipient (step 5b)
         session.add(InboxMessage(
             conversation_id=conv.id, meta_mid=str(mid), direction="in" if inbound else "out",
             text=item.get("message") or "", has_attachment=bool(item.get("attachments")),
@@ -246,15 +281,45 @@ def _store_messages(session: Session, conv: Conversation, raw: Sequence[dict[str
     return new_in, new_out
 
 
+@dataclass(frozen=True)
+class ReplyConfig:
+    """What the poller needs for suggestions: the model, the pickup line, the switch."""
+
+    completer: drafts.Completer | None = None
+    pickup_line: str | None = None
+    replies: bool = False
+
+
+def unanswered(session: Session, conv: Conversation) -> list[InboxMessage]:
+    """The buyer's messages since our last reply, oldest first."""
+    q = select(InboxMessage).where(InboxMessage.conversation_id == conv.id) \
+        .where(InboxMessage.direction == "in")
+    if conv.last_outbound_at is not None:
+        q = q.where(col(InboxMessage.at) > as_utc(conv.last_outbound_at))
+    return list(session.exec(q.order_by(col(InboxMessage.at))).all())
+
+
+def suggest(session: Session, conv: Conversation, cfg: ReplyConfig) -> None:
+    """Set the thread's tier and suggested reply from the buyer's unanswered messages."""
+    text = " ".join(m.text or "" for m in unanswered(session, conv))
+    result = tiers.triage(session, text, conv.listing_code, cfg.pickup_line)
+    reply = result.reply
+    if result.tier == "T1" and cfg.completer is not None and conv.listing_code:
+        listing = session.get(Listing, conv.listing_code)
+        reply = drafts.draft_reply(listing, text, cfg.completer) if listing else None
+    conv.tier, conv.suggestion = result.tier, reply
+    conv.suggestion_seq += 1
+
+
 def _show(session: Session, conv: Conversation, notifier: InboxNotifier, chat_id: int,
-          now: datetime, fresh: bool) -> None:
+          now: datetime, fresh: bool, replies: bool = False) -> None:
     """Post a new card (`fresh`: the buyer wrote, so the group gets a notification) or
     edit the current one. A replaced card is cut to a pointer so only one has buttons.
 
     Raises whatever the sender raises when a new card can't be posted; the caller
     rolls back so the next poll tries again. The caller commits.
     """
-    card = build_card(session, conv, now)
+    card = build_card(session, conv, now, replies)
     old = conv.card_message_id
     if old is not None and not fresh:
         try:
@@ -286,8 +351,9 @@ def purge_text(session: Session, now: datetime) -> int:
 
 
 def poll_inbox(session: Session, meta: MetaClient, notifier: InboxNotifier, chat_id: int,
-               now: datetime) -> list[str]:
+               now: datetime, cfg: ReplyConfig | None = None) -> list[str]:
     """One poll of both inboxes; returns short summaries (no buyer data) for the log."""
+    cfg = cfg or ReplyConfig()
     since_raw = get_flag(session, SINCE_FLAG)
     if since_raw is None:
         set_flag(session, SINCE_FLAG, now.isoformat())
@@ -307,7 +373,7 @@ def poll_inbox(session: Session, meta: MetaClient, notifier: InboxNotifier, chat
         for thread in threads:
             try:
                 done += _poll_thread(session, meta, notifier, chat_id, now, platform,
-                                     thread, own, since)
+                                     thread, own, since, cfg)
             except Exception as exc:  # one bad thread must not stop the poll
                 session.rollback()
                 log.warning("inbox_thread_failed", platform=platform, error=type(exc).__name__)
@@ -318,7 +384,7 @@ def poll_inbox(session: Session, meta: MetaClient, notifier: InboxNotifier, chat
 
 def _poll_thread(session: Session, meta: MetaClient, notifier: InboxNotifier, chat_id: int,
                  now: datetime, platform: str, thread: dict[str, Any], own: set[str],
-                 since: datetime) -> list[str]:
+                 since: datetime, cfg: ReplyConfig) -> list[str]:
     tid, updated = thread.get("id"), thread.get("updated_time")
     if not tid or not updated or parse_time(updated) < since:
         return []
@@ -345,8 +411,12 @@ def _poll_thread(session: Session, meta: MetaClient, notifier: InboxNotifier, ch
     conv.listing_code = detect_code(session, texts) or conv.listing_code
     if new_in:
         conv.status = "OPEN"
+        suggest(session, conv, cfg)
+    elif new_out:
+        conv.suggestion = None  # answered in the app: the old suggestion is stale
+        conv.suggestion_seq += 1
     session.add(conv)
     session.flush()
-    _show(session, conv, notifier, chat_id, now, fresh=bool(new_in))
+    _show(session, conv, notifier, chat_id, now, fresh=bool(new_in), replies=cfg.replies)
     session.commit()
     return [f"{platform} +{new_in} in +{new_out} out"]

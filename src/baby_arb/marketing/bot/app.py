@@ -72,6 +72,8 @@ def make_deps(settings: Settings, access: Access, tick_enabled: bool = True) -> 
         reels=True,
         tick_enabled=tick_enabled,
         inbox=make_inbox(settings),
+        replies=settings.inbox_replies_enabled,
+        pickup_line=settings.pickup_line or None,
     )
 
 

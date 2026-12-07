@@ -59,6 +59,10 @@ class Settings(BaseSettings):
     # Phase 3: publish approved slots to IG + the Page. Off: slot reminders as before.
     meta_publish_enabled: bool = False
     inbox_enabled: bool = False  # Phase 5a: poll buyer DMs into ops cards (read-only)
+    # Phase 5b: the Send button and replies-to-card go to the buyer (always an admin tap).
+    inbox_replies_enabled: bool = False
+    # The text buyers get for "where/pickup?" (Decision 2). Unset: those go to a human.
+    pickup_line: str | None = None
     # TikTok drafts (marketing/tiktok.py): the clean video goes to the TikTok inbox.
     tiktok_client_key: str | None = None
     tiktok_client_secret: str | None = None
