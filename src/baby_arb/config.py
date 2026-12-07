@@ -79,11 +79,15 @@ class Settings(BaseSettings):
     llm_price_out_per_mtok: Decimal = Field(default=Decimal("0"))
     nvidia_api_key: str | None = None
     openrouter_api_key: str | None = None
-    # AI backdrops (render/backdrops.py): Gemini image model, same daily cap as above.
-    # Draws empty seasonal scenes only; the real photo goes on top, unaltered.
+    # AI backdrops (render/backdrops.py): an image model draws empty scenes only; the
+    # real photo goes on top, unaltered. Same daily cap as above.
+    # cloudflare: Workers AI FLUX.1 schnell (free daily allowance); gemini: paid tier only.
+    image_provider: str = "cloudflare"  # cloudflare | gemini
+    image_model: str = "@cf/black-forest-labs/flux-1-schnell"
+    image_price_usd: Decimal = Field(default=Decimal("0"))  # per generated image
+    cf_account_id: str | None = None
+    cf_api_token: str | None = None
     gemini_api_key: str | None = None
-    image_model: str = "gemini-2.5-flash-image"
-    image_price_usd: Decimal = Field(default=Decimal("0.039"))  # per generated image
     backdrops_enabled: bool = False  # use the library in renders (off: blurred photo)
     backdrops_dir: str = "data/cache/backdrops"  # gitignored library of approved scenes
 

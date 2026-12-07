@@ -44,7 +44,8 @@ def _png(color=(200, 60, 60), size=(40, 50)) -> bytes:
 
 
 def _settings(**overrides):
-    base = dict(gemini_api_key="test-gemini", llm_daily_call_cap=3,
+    base = dict(image_provider="gemini", image_model="gemini-2.5-flash-image",
+                image_price_usd=Decimal("0.039"), gemini_api_key="test-gemini", llm_daily_call_cap=3,
                 llm_daily_cap_usd=Decimal("1"), _env_file=None)
     base.update(overrides)
     return Settings(**base)

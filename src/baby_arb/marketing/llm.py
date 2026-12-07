@@ -9,8 +9,8 @@
 - Every attempt is written to `llm_calls` (ok, error or capped).
 - Never raises for provider problems: callers get `degraded=True` and must
   fall back to asking the admin or a fixed template.
-- `generate_image` (Gemini "Nano Banana") draws backdrops only; it shares the
-  same cap and log, at IMAGE_PRICE_USD per image.
+- `generate_image` draws backdrops only (Cloudflare Workers AI FLUX.1 schnell, or
+  Gemini); it shares the same cap and log, at IMAGE_PRICE_USD per image.
 """
 
 from __future__ import annotations
@@ -44,6 +44,8 @@ PROVIDERS: dict[str, str] = {
 
 TIMEOUT_SECONDS = 60.0
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
+CF_BASE = "https://api.cloudflare.com/client/v4/accounts"
+CF_STEPS = 8  # FLUX.1 schnell's maximum; it takes only a prompt and steps (square output)
 IMAGE_TIMEOUT_SECONDS = 120.0
 
 
@@ -223,6 +225,34 @@ def _image_part(body: dict[str, Any]) -> tuple[bytes, str]:
     raise ValueError(f"no image in response{f' (blocked: {reason})' if reason else ''}")
 
 
+def _image_request(settings: Settings, prompt: str, aspect_ratio: str
+                   ) -> tuple[str, dict[str, str], dict[str, Any]] | str:
+    """(url, headers, body) for the configured image provider, or why it can't run."""
+    provider, model = settings.image_provider, settings.image_model
+    if provider == "cloudflare":
+        if not (settings.cf_account_id and settings.cf_api_token):
+            return "cloudflare: not configured (CF_ACCOUNT_ID, CF_API_TOKEN)"
+        return (f"{CF_BASE}/{settings.cf_account_id}/ai/run/{model}",
+                {"Authorization": f"Bearer {settings.cf_api_token}"},
+                {"prompt": prompt, "steps": CF_STEPS})
+    if provider == "gemini":
+        if not settings.gemini_api_key:
+            return "gemini: not configured (GEMINI_API_KEY)"
+        return (f"{GEMINI_BASE}/models/{model}:generateContent",
+                {"x-goog-api-key": settings.gemini_api_key},
+                {"contents": [{"parts": [{"text": prompt}]}],
+                 "generationConfig": {"responseModalities": ["IMAGE"],
+                                      "imageConfig": {"aspectRatio": aspect_ratio}}})
+    return f"unknown IMAGE_PROVIDER {provider}"
+
+
+def _cf_image(body: dict[str, Any]) -> tuple[bytes, str]:
+    """The image in a Workers AI response."""
+    if not body.get("success"):
+        raise ValueError(f"not successful: {str(body.get('errors'))[:200]}")
+    return base64.b64decode(body["result"]["image"], validate=True), "image/jpeg"
+
+
 def generate_image(
     purpose: str,
     prompt: str,
@@ -233,12 +263,13 @@ def generate_image(
     client: httpx.Client | None = None,
     now: datetime | None = None,
 ) -> ImageResult:
-    """Generate one image with the configured Gemini image model.
+    """Generate one image with the configured image provider and model.
 
     Args:
         purpose: Short label logged with the call (e.g. "backdrop").
         prompt: The text prompt. Callers must never ask for the product itself.
-        aspect_ratio: "4:5", "9:16", ...
+        aspect_ratio: "4:5", "9:16", ... (Cloudflare's FLUX returns a square; the
+            template crops it to cover the canvas).
         settings: Override settings (tests).
         engine: Override database engine (tests).
         client: Override HTTP client (tests).
@@ -250,38 +281,38 @@ def generate_image(
     """
     settings = settings or get_settings()
     now = now or utcnow()
-    model = settings.image_model
+    provider, model = settings.image_provider, settings.image_model
     with Session(engine or get_engine()) as session:
         reason = _over_cap(settings, session, now)
         if reason:
-            _log(session, purpose=purpose, provider="gemini", model=model, status="capped",
+            _log(session, purpose=purpose, provider=provider, model=model, status="capped",
                  error=reason, at=now)
             return ImageResult(None, True, reason)
-        if not settings.gemini_api_key:
-            return ImageResult(None, True, "gemini: not configured (GEMINI_API_KEY)")
-        payload = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseModalities": ["IMAGE"],
-                                 "imageConfig": {"aspectRatio": aspect_ratio}},
-        }
+        request = _image_request(settings, prompt, aspect_ratio)
+        if isinstance(request, str):
+            return ImageResult(None, True, request)
+        url, headers, payload = request
         owns_client = client is None
         http = client or httpx.Client(timeout=IMAGE_TIMEOUT_SECONDS)
         try:
-            resp = http.post(f"{GEMINI_BASE}/models/{model}:generateContent",
-                             headers={"x-goog-api-key": settings.gemini_api_key}, json=payload)
-            resp.raise_for_status()
-            data, mime = _image_part(resp.json())
+            resp = http.post(url, headers=headers, json=payload)
+            if provider == "cloudflare" and resp.status_code < 500:
+                data, mime = _cf_image(resp.json())  # errors come back as JSON with a 4xx
+            else:
+                resp.raise_for_status()
+                data, mime = _image_part(resp.json())
         # binascii.Error (bad base64) is a ValueError.
         except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
-            # The key travels in a header, so it is never part of an error message.
+            # Keys travel in headers and never in an error message (the Cloudflare
+            # account ID is in the URL; it is not a secret).
             message = f"{type(exc).__name__}: {str(exc)[:200]}"
-            _log(session, purpose=purpose, provider="gemini", model=model, status="error",
+            _log(session, purpose=purpose, provider=provider, model=model, status="error",
                  error=message, at=now)
             logger.warning("image degraded", purpose=purpose, reason=message)
-            return ImageResult(None, True, f"gemini: {message}")
+            return ImageResult(None, True, f"{provider}: {message}")
         finally:
             if owns_client:
                 http.close()
-        _log(session, purpose=purpose, provider="gemini", model=model, status="ok",
+        _log(session, purpose=purpose, provider=provider, model=model, status="ok",
              cost_usd=settings.image_price_usd, at=now)
         return ImageResult(data, False, None, mime, model)

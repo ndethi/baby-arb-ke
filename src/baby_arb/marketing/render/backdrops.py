@@ -1,6 +1,7 @@
-"""AI backdrops: empty scenes the studio template puts behind the real photo card.
+"""AI backdrops: empty scenes the panel and studio templates put behind the photo card.
 
-A trial of Gemini's image model ("Nano Banana"), kept inside the engine's rules:
+Made with an image model (Cloudflare Workers AI FLUX.1 schnell by default, or
+Gemini), kept inside the engine's rules:
 
 - **Never the item.** Prompts ask for an empty surface or room with no products,
   baby gear, people, text or logos. The real photo is placed on top as a framed
