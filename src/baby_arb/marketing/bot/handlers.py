@@ -22,7 +22,7 @@ from typing import Any, TypeVar, cast
 
 import structlog
 from sqlalchemy.engine import Engine
-from sqlmodel import Session
+from sqlmodel import Session, select
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, Update
 from telegram.error import BadRequest, NetworkError
 from telegram.ext import Application, ContextTypes
@@ -43,7 +43,7 @@ from baby_arb.marketing.render.static import RenderError
 from baby_arb.marketing.tick import Notifier, tick
 from baby_arb.marketing.tiktok import TikTokClient
 from baby_arb.posting.store import get_flag, set_flag
-from baby_arb.posting.tables import utcnow
+from baby_arb.posting.tables import Conversation, utcnow
 
 logger = structlog.get_logger()
 
@@ -83,6 +83,8 @@ class BotDeps:
     notifier_factory: Callable[[], Notifier] | None = None
     tick_enabled: bool = True
     inbox: MetaClient | None = None  # Phase 5a DM polling (None: off)
+    replies: bool = False  # Phase 5b: Send button and replies-to-card reach the buyer
+    pickup_line: str | None = None  # the "where?" answer; None: those go to a human
 
 
 def deps_of(context: ContextTypes.DEFAULT_TYPE) -> BotDeps:
@@ -323,6 +325,13 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     pending = _get_await(deps, chat_id, user.id)
     if not pending or not pending.get("what"):
+        # A reply to a DM thread card is an answer to that buyer (step 5b). Checked
+        # before listing edits: the card mentions the listing code too.
+        if (conv_id := _replied_thread(deps, msg)) is not None:
+            note = await _inbox_send(deps, conv_id, text, actor, None)
+            await _refresh_card(context, deps, chat_id, conv_id)
+            await context.bot.send_message(chat_id, note)
+            return
         # A reply to one of the bot's messages about a listing (its preview, a card)
         # is an edit of that listing: "christmas look", "price bigger"...
         if (code := _replied_code(msg)) is not None:
@@ -415,9 +424,67 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     elif action in ("idone", "iopen") and code.isdigit():
         await _inbox_status(query, deps, int(code), "DONE" if action == "idone" else "OPEN")
         return
+    elif action == "isend" and (m := re.fullmatch(r"(\d+)-(\d+)", code)):
+        conv_id, seq = int(m.group(1)), int(m.group(2))
+        note = await _inbox_send(deps, conv_id, None, actor, seq)
+        await _refresh_card(context, deps, chat_id, conv_id)
+        await context.bot.send_message(chat_id, note)
+        return
     else:
         return
     await _respond(context, deps, chat_id, uid, result)
+
+
+async def _inbox_send(deps: BotDeps, conv_id: int, text: str | None, actor: str,
+                      seq: int | None) -> str:
+    """Send the card's suggestion (`text` None, from 📤 Send) or the admin's own text."""
+    from baby_arb.marketing.inbox.send import send_reply
+
+    def go() -> str:
+        with Session(deps.engine) as session:
+            conv = session.get(Conversation, conv_id)
+            # An empty body still goes through send_reply, so a stale tap gets its
+            # "already sent" note (seq is checked before the text).
+            body = text if text is not None else ((conv.suggestion if conv else None) or "")
+            return send_reply(session, deps.inbox, conv_id, body, actor, utcnow(),
+                              enabled=deps.replies, expected_seq=seq).note
+
+    return await asyncio.to_thread(go)
+
+
+async def _refresh_card(context: ContextTypes.DEFAULT_TYPE, deps: BotDeps, chat_id: int,
+                        conv_id: int) -> None:
+    """Redraw a thread card in place after a send (it shows the reply, no Send button)."""
+
+    def build() -> tuple[int | None, inbox.Card | None]:
+        with Session(deps.engine) as session:
+            conv = session.get(Conversation, conv_id)
+            if conv is None:
+                return None, None
+            return conv.card_message_id, inbox.build_card(session, conv, utcnow(), deps.replies)
+
+    card_id, card = await asyncio.to_thread(build)
+    if card_id is None or card is None:
+        return
+    markup = InlineKeyboardMarkup([[InlineKeyboardButton(t, callback_data=d) for t, d in row]
+                                   for row in card.buttons])
+    with contextlib.suppress(BadRequest):
+        await context.bot.edit_message_text(card.text, chat_id=chat_id, message_id=card_id,
+                                            reply_markup=markup)
+
+
+def _replied_thread(deps: BotDeps, msg: Any) -> int | None:
+    """The DM thread whose ops card `msg` replies to, else None."""
+    target = getattr(msg, "reply_to_message", None)
+    if target is None or not getattr(getattr(target, "from_user", None), "is_bot", False):
+        return None
+    card_id = getattr(target, "message_id", None)
+    if card_id is None:
+        return None
+    with Session(deps.engine) as session:
+        conv = session.exec(select(Conversation)
+                            .where(Conversation.card_message_id == card_id)).first()
+        return conv.id if conv else None
 
 
 async def _inbox_status(query: Any, deps: BotDeps, conv_id: int, status: str) -> None:
@@ -425,7 +492,7 @@ async def _inbox_status(query: Any, deps: BotDeps, conv_id: int, status: str) ->
 
     def build() -> inbox.Card | None:
         with Session(deps.engine) as session:
-            return inbox.set_status(session, conv_id, status, utcnow())
+            return inbox.set_status(session, conv_id, status, utcnow(), deps.replies)
 
     card = await asyncio.to_thread(build)
     if card is None:
@@ -633,7 +700,9 @@ def _inbox_once(deps: BotDeps) -> list[str]:
     with Session(deps.engine) as session:
         # OpsSender is both a Notifier and an InboxNotifier (it can edit cards).
         notifier = cast(inbox.InboxNotifier, deps.notifier_factory())
-        return inbox.poll_inbox(session, deps.inbox, notifier, deps.ops_chat_id, utcnow())
+        cfg = inbox.ReplyConfig(completer=deps.completer, pickup_line=deps.pickup_line,
+                                replies=deps.replies)
+        return inbox.poll_inbox(session, deps.inbox, notifier, deps.ops_chat_id, utcnow(), cfg)
 
 
 async def run_inbox(deps: BotDeps) -> list[str]:

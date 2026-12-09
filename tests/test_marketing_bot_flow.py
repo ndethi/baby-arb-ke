@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from urllib.parse import parse_qs
 
 import pytest
 from baby_arb.marketing.bot import handlers as h
@@ -38,6 +40,9 @@ class FakeBot:
 
     async def send_media_group(self, chat_id, media):
         self.albums.append(len(media))
+
+    async def edit_message_text(self, text, chat_id=None, message_id=None, reply_markup=None):
+        self.__dict__.setdefault("edits", []).append((chat_id, message_id, text, reply_markup))
 
     async def send_photo(self, chat_id, photo, caption=None):
         self.photos.append(chat_id)
@@ -375,3 +380,82 @@ async def test_reply_to_a_preview_is_an_edit_without_tapping_edit(deps):
     await h.on_text(reply, ctx)
     assert ctx.bot.messages[before][1] == "Editing P-0001…"
     assert any("Christmas" in m[1] for m in ctx.bot.messages[before + 1:])
+
+
+def _send_thread(deps):
+    from datetime import timedelta
+
+    from baby_arb.posting.tables import Conversation, utcnow
+
+    with Session(deps.engine) as session:
+        conv = Conversation(platform="instagram", thread_id="t5", handle="@test_buyer",
+                            buyer_id="9001", last_inbound_at=utcnow() - timedelta(minutes=3),
+                            tier="T0", suggestion="Yes, it's available.", suggestion_seq=2,
+                            card_message_id=777)
+        session.add(conv)
+        session.commit()
+        return conv.id
+
+
+def _replying(deps, replies=True):
+    import dataclasses
+
+    import httpx
+    import respx
+    from baby_arb.marketing.publish import GRAPH, MetaClient
+
+    router = respx.mock(assert_all_called=False)
+    router.get(f"{GRAPH}/111").mock(return_value=httpx.Response(
+        200, json={"access_token": "pagetok", "id": "111"}))
+    route = router.post(f"{GRAPH}/111/messages").mock(return_value=httpx.Response(
+        200, json={"recipient_id": "9001", "message_id": "mid.sent"}))
+    meta = MetaClient("tok", "111", "222", "secret", client=httpx.Client(),
+                      sleep=lambda s: None)
+    return dataclasses.replace(deps, inbox=meta, replies=replies), router, route
+
+
+async def test_send_button_sends_the_suggestion_once(deps):
+    conv_id = _send_thread(deps)
+    deps, router, route = _replying(deps)
+    ctx = _context(deps)
+    with router:
+        await h.on_button(_press(f"a:isend:{conv_id}-2"), ctx)
+        await h.on_button(_press(f"a:isend:{conv_id}-2"), ctx)  # tapped twice
+        await h.on_button(_press(f"a:isend:{conv_id}-3", user=STRANGER), ctx)
+        assert route.call_count == 1  # respx resets call stats on exit
+    notes = [m[1] for m in ctx.bot.messages]
+    assert notes[0].startswith("📤 Sent to @test_buyer") and "already sent" in notes[1]
+    assert len(notes) == 2  # the stranger gets nothing
+    assert ctx.bot.edits[0][1] == 777 and "📤 Send" not in str(ctx.bot.edits[0][3])
+
+
+async def test_reply_to_a_thread_card_sends_the_admins_text(deps):
+    conv_id = _send_thread(deps)
+    deps, router, route = _replying(deps)
+    ctx = _context(deps)
+    reply = _msg("Yes! KES 4,500, pickup today")
+    reply.effective_message.reply_to_message = SimpleNamespace(
+        message_id=777, text="💬 #1 Instagram · @test_buyer\nAbout P-0005", caption=None,
+        from_user=SimpleNamespace(is_bot=True))
+    with router:
+        await h.on_text(reply, ctx)
+        assert route.call_count == 1
+        body = parse_qs(route.calls.last.request.content.decode())
+    assert json.loads(body["message"][0]) == {"text": "Yes! KES 4,500, pickup today"}
+    assert ctx.bot.messages[-1][1].startswith("📤 Sent")
+    assert not any("Editing" in m[1] for m in ctx.bot.messages)  # not a listing edit
+    from baby_arb.posting.tables import InboxMessage
+
+    with Session(deps.engine) as session:
+        row = session.exec(select(InboxMessage)).one()
+        assert (row.direction, row.sent_by, row.conversation_id) == ("out", str(ADMIN), conv_id)
+
+
+async def test_replies_off_sends_nothing(deps):
+    conv_id = _send_thread(deps)
+    deps, router, route = _replying(deps, replies=False)
+    ctx = _context(deps)
+    with router:
+        await h.on_button(_press(f"a:isend:{conv_id}-2"), ctx)
+        assert route.call_count == 0
+    assert "Sending is off" in ctx.bot.messages[-1][1]

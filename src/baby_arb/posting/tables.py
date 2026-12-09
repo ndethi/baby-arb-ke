@@ -313,6 +313,14 @@ class Conversation(SQLModel, table=True):
     last_outbound_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
     card_message_id: int | None = None  # the ops-group card, edited in place
     created_at: datetime = Field(default_factory=utcnow, sa_type=UTCDateTime)
+    # Phase 5b replies. buyer_id: Meta's id for the buyer in this thread (the Send API
+    # recipient). tier: T0 (ready answer) | T1 (model draft) | T2 (human only).
+    # suggestion_seq goes up whenever the suggestion changes or a reply is sent, so a
+    # Send button tapped twice, or on an old card, sends nothing.
+    buyer_id: str | None = None
+    tier: str | None = Field(default=None, max_length=4)
+    suggestion: str | None = None
+    suggestion_seq: int = 0
 
 
 class InboxMessage(SQLModel, table=True):
